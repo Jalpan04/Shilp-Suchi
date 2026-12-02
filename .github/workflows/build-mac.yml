@@ -1,0 +1,40 @@
+name: Build Ruleze macOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Ruleze.app
+        run: python build_exe.py
+
+      - name: Create DMG and PKG installers
+        run: |
+          mkdir -p dmg_staging
+          cp -R dist/Ruleze.app dmg_staging/
+          ln -s /Applications dmg_staging/Applications
+          hdiutil create -volname "Ruleze" -srcfolder dmg_staging -ov -format UDZO Ruleze-Mac.dmg
+          pkgbuild --install-location /Applications --component dist/Ruleze.app Ruleze-Mac.pkg
+
+      - name: Upload macOS installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ruleze-macOS-Installers
+          path: |
+            Ruleze-Mac.dmg
+            Ruleze-Mac.pkg

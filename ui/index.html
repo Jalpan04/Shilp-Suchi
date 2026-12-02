@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ruleze — NBC 2026 Instant Search</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">R</div>
+        <div>
+          <div class="brand-name">Ruleze</div>
+          <div class="brand-sub" id="book-stats">NBC 2026 · Loading...</div>
+        </div>
+      </div>
+
+      <div class="search-wrap">
+        <input
+          type="search"
+          id="q-input"
+          class="search-input"
+          placeholder="Search numbers, tables, clauses (e.g. travel distance, 1.25, 4.4.2.2, Table 5, p. 2772)..."
+          autocomplete="off"
+          autofocus
+        />
+        <span class="kbd-hint">Ctrl+K</span>
+      </div>
+
+      <div class="top-actions">
+        <button type="button" class="btn btn-subtle" id="btn-key-modal">API Key</button>
+        <button type="button" class="btn btn-primary" id="btn-toggle-chat">Ask Ruleze AI</button>
+      </div>
+    </header>
+
+    <div class="filterbar">
+      <button type="button" class="btn btn-subtle btn-xs" id="btn-toggle-sidebar" title="Toggle Lookup Panel">Hide Panel</button>
+      <div class="kind-pills" role="group">
+        <button type="button" class="pill is-active" data-kind="all">All</button>
+        <button type="button" class="pill" data-kind="table">Tables &amp; Numbers</button>
+        <button type="button" class="pill" data-kind="clause">Clauses</button>
+        <button type="button" class="pill" data-kind="figure">Diagrams</button>
+      </div>
+      <select id="part-filter" class="part-select">
+        <option value="">All Parts (SP 7 2026)</option>
+      </select>
+      <span id="query-meta" class="query-meta"></span>
+    </div>
+
+    <main class="workspace" id="workspace">
+      <section class="pane-list" id="results-pane">
+        <div class="welcome-box" id="welcome-box">
+          <div class="welcome-title">Instant NBC 2026 Lookup</div>
+          <p class="welcome-sub">Try a quick jump or start typing any term, clause number, or dimension above:</p>
+          <div class="quick-chips" id="quick-chips"></div>
+          <div class="welcome-title" style="margin-top:18px;">Browse Parts</div>
+          <div class="toc-list" id="toc-list"></div>
+        </div>
+        <div class="results-list" id="results-list"></div>
+      </section>
+
+      <section class="pane-detail" id="detail-pane">
+        <div class="empty-detail">Select a table, clause, or diagram on the left to inspect exact numbers and details.</div>
+      </section>
+
+      <aside class="chat-drawer is-hidden" id="chat-drawer">
+        <div class="chat-head">
+          <div>
+            <strong>Ruleze AI</strong>
+            <div class="chat-sub" id="chat-provider-badge">Answers grounded in NBC 2026 database</div>
+          </div>
+          <button type="button" class="btn btn-subtle btn-xs" id="btn-close-chat">Close</button>
+        </div>
+        <div class="chat-messages" id="chat-messages">
+          <div class="chat-msg is-bot">
+            Ask any NBC 2026 question. I retrieve matching tables and clauses locally first and cite exact pages.
+          </div>
+        </div>
+        <form class="chat-form" id="chat-form">
+          <input type="text" id="chat-input" class="chat-input" placeholder="Ask e.g. Max travel distance for assembly?" />
+          <button type="submit" class="btn btn-primary btn-sm" id="chat-send">Ask</button>
+        </form>
+      </aside>
+    </main>
+
+    <div class="modal-backdrop is-hidden" id="key-modal">
+      <div class="modal-card">
+        <div class="modal-head">
+          <strong>AI Assistant Key Settings</strong>
+          <button type="button" class="btn btn-subtle btn-xs" id="btn-close-key">Close</button>
+        </div>
+        <p class="modal-note">Stored locally in Windows AppData. Search and tables work 100% offline without a key.</p>
+        <label class="field">
+          <span>Provider</span>
+          <select id="ai-provider" class="input">
+            <option value="groq">Groq</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="ollama">Local Ollama (no key needed)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Model (leave blank for fast default)</span>
+          <input type="text" id="ai-model" class="input" placeholder="e.g. gemini-2.5-flash" />
+        </label>
+        <label class="field">
+          <span>API Key <small id="ai-key-status" class="muted"></small></span>
+          <input type="password" id="ai-key" class="input" placeholder="Paste your API key" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary" id="btn-save-key">Save Key</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="lightbox is-hidden" id="lightbox">
+      <img id="lightbox-img" alt="Diagram Preview" />
+      <div id="lightbox-cap" class="lightbox-cap"></div>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
