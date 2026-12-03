@@ -1,4 +1,4 @@
-"""Minimal FastAPI server for Ruleze desktop application."""
+"""Minimal FastAPI server for Shilp Suchi desktop application."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ async def _lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Ruleze — NBC 2026 Instant Search", version="1.0.0", lifespan=_lifespan)
+app = FastAPI(title="Shilp Suchi — NBC 2026 Instant Search", version="1.0.0", lifespan=_lifespan)
 
 
 def _mask_key(raw: str) -> str:

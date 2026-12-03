@@ -1,4 +1,4 @@
-"""Grounded RAG AI Assistant for Ruleze (retrieves exact tables & clauses first, never invents limits)."""
+"""Grounded RAG AI Assistant (Shilp Sawal) for Shilp Suchi (retrieves exact tables & clauses first, never invents limits)."""
 
 from __future__ import annotations
 
@@ -144,7 +144,7 @@ def answer_with_rag(conn: sqlite3.Connection, question: str) -> dict[str, Any]:
         }
 
     prompt = (
-        "You are Ruleze AI, a practical code assistant for Indian architects using NBC 2026 (SP 7).\n"
+        "You are Shilp Sawal, a practical code assistant for Indian architects using NBC 2026 (SP 7).\n"
         "Answer ONLY from the retrieved NBC 2026 excerpts below. Never guess or invent numbers.\n\n"
         "Style rules (strict):\n"
         "- Be brief and direct. Start with a 1-2 sentence plain-English answer giving the exact rule/number.\n"

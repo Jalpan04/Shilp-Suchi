@@ -28,13 +28,13 @@ def get_user_data_dir() -> Path:
     if os.environ.get("RULEZE_USER_DIR"):
         candidates.append(Path(os.environ["RULEZE_USER_DIR"]))
     if sys.platform == "darwin":
-        candidates.append(Path.home() / "Library" / "Application Support" / "Ruleze")
+        candidates.append(Path.home() / "Library" / "Application Support" / "ShilpSuchi")
     if os.environ.get("LOCALAPPDATA"):
-        candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Ruleze")
+        candidates.append(Path(os.environ["LOCALAPPDATA"]) / "ShilpSuchi")
     candidates.append(get_bundle_root() / "user_data")
     import tempfile
 
-    candidates.append(Path(tempfile.gettempdir()) / "Ruleze")
+    candidates.append(Path(tempfile.gettempdir()) / "ShilpSuchi")
     for d in candidates:
         try:
             d.mkdir(parents=True, exist_ok=True)

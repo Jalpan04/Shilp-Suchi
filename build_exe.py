@@ -1,4 +1,4 @@
-"""Package Ruleze into a portable app (`dist/Ruleze/Ruleze.exe` on Windows, `dist/Ruleze.app` on macOS)."""
+"""Package Shilp Suchi into a portable app (`dist/ShilpSuchi/ShilpSuchi.exe` on Windows, `dist/ShilpSuchi.app` on macOS)."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def main() -> None:
         "--onedir",
         "--windowed",
         "--name",
-        "Ruleze",
+        "ShilpSuchi",
         "--add-data",
         f"ui{sep}ui",
         "--add-data",
@@ -42,10 +42,10 @@ def main() -> None:
     ]
     subprocess.run(cmd, cwd=str(ROOT), check=True)
     if sys.platform == "darwin":
-        out_path = ROOT / "dist" / "Ruleze.app"
+        out_path = ROOT / "dist" / "ShilpSuchi.app"
     else:
-        out_path = ROOT / "dist" / "Ruleze" / "Ruleze.exe"
-    print(f"Built portable Ruleze app: {out_path} (exists={out_path.exists()})")
+        out_path = ROOT / "dist" / "ShilpSuchi" / "ShilpSuchi.exe"
+    print(f"Built portable Shilp Suchi app: {out_path} (exists={out_path.exists()})")
 
 
 if __name__ == "__main__":

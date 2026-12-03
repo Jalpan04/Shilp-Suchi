@@ -1,4 +1,4 @@
-name: Build Ruleze macOS
+name: Build Shilp Suchi macOS
 
 on:
   push:
@@ -20,21 +20,21 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Build Ruleze.app
+      - name: Build ShilpSuchi.app
         run: python build_exe.py
 
       - name: Create DMG and PKG installers
         run: |
           mkdir -p dmg_staging
-          cp -R dist/Ruleze.app dmg_staging/
+          cp -R dist/ShilpSuchi.app dmg_staging/
           ln -s /Applications dmg_staging/Applications
-          hdiutil create -volname "Ruleze" -srcfolder dmg_staging -ov -format UDZO Ruleze-Mac.dmg
-          pkgbuild --install-location /Applications --component dist/Ruleze.app Ruleze-Mac.pkg
+          hdiutil create -volname "Shilp Suchi" -srcfolder dmg_staging -ov -format UDZO ShilpSuchi-Mac.dmg
+          pkgbuild --install-location /Applications --component dist/ShilpSuchi.app ShilpSuchi-Mac.pkg
 
       - name: Upload macOS installers
         uses: actions/upload-artifact@v4
         with:
-          name: Ruleze-macOS-Installers
+          name: ShilpSuchi-macOS-Installers
           path: |
-            Ruleze-Mac.dmg
-            Ruleze-Mac.pkg
+            ShilpSuchi-Mac.dmg
+            ShilpSuchi-Mac.pkg

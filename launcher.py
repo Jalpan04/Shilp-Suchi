@@ -1,4 +1,4 @@
-"""Desktop launcher for Ruleze: starts silent local server and opens dedicated app window."""
+"""Desktop launcher for Shilp Suchi: starts silent local server and opens dedicated app window."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def _get_profile_dir() -> Path:
         base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
-    return base / "Ruleze" / "window_profile"
+    return base / "ShilpSuchi" / "window_profile"
 
 
 def main() -> None:
