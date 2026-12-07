@@ -5,11 +5,15 @@ const QUICK_JUMPS = [
   "water closet hostel",
   "corridor clear width",
   "fireman lift",
-  "natural ventilation",
   "ramp slope",
-  "refuge area",
   "Table 5",
 ];
+
+function toSentenceCase(s) {
+  const txt = String(s || "").trim();
+  if (!txt) return "";
+  return txt.toLowerCase().replace(/\b(part\s+[a-z]|sp\s*7|nbc)\b/gi, (m) => m.toUpperCase()).replace(/^([a-z])/, (m) => m.toUpperCase());
+}
 
 const state = {
   query: "",
@@ -19,6 +23,9 @@ const state = {
   terms: [],
   selected: null,
   timer: null,
+  chatHistory: [],
+  chatMode: localStorage.getItem("shilp_chat_mode") || "quick",
+  chatAbort: null,
 };
 
 function esc(s) {
@@ -57,36 +64,104 @@ async function init() {
     `NBC 2026 · ${Number(m.clauses_count || 0).toLocaleString()} clauses · ${Number(m.tables_count || 0).toLocaleString()} tables · ${Number(m.figures_count || 0).toLocaleString()} diagrams`;
 
   const sel = document.getElementById("part-filter");
+  const partPop = document.getElementById("part-popover");
+  const partLabel = document.getElementById("part-select-label");
+  const partBtn = document.getElementById("btn-part-select");
+  const allParts = ["", ...(stats.parts || [])];
   for (const p of stats.parts || []) {
     const opt = document.createElement("option");
     opt.value = p;
     opt.textContent = p;
     sel.appendChild(opt);
   }
+  const renderPartMenu = () => {
+    partLabel.textContent = state.part ? toSentenceCase(state.part) : "All Parts (SP 7 2026)";
+    partPop.innerHTML = allParts
+      .map((p) => {
+        const label = p ? toSentenceCase(p) : "All Parts (SP 7 2026)";
+        const active = state.part === p ? "is-selected" : "";
+        return `<button type="button" class="part-opt ${active}" data-part-val="${esc(p)}" role="option"><span>${esc(label)}</span></button>`;
+      })
+      .join("");
+    partPop.querySelectorAll("[data-part-val]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.part = b.dataset.partVal || "";
+        sel.value = state.part;
+        state.selected = null;
+        renderPartMenu();
+        partPop.classList.add("is-hidden");
+        partBtn.setAttribute("aria-expanded", "false");
+        runSearch();
+      });
+    });
+  };
+  renderPartMenu();
+  partBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const hidden = partPop.classList.toggle("is-hidden");
+    partBtn.setAttribute("aria-expanded", String(!hidden));
+  });
 
   const chips = document.getElementById("quick-chips");
   chips.innerHTML = QUICK_JUMPS.map((q) => `<button type="button" class="chip" data-jump="${esc(q)}">${esc(q)}</button>`).join("");
-  chips.querySelectorAll("[data-jump]").forEach((btn) => {
+  document.querySelectorAll("[data-jump]").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.getElementById("q-input").value = btn.dataset.jump;
       state.query = btn.dataset.jump;
+      const pane = document.getElementById("results-pane");
+      if (pane.classList.contains("is-hidden")) pane.classList.remove("is-hidden");
       runSearch();
     });
   });
 
   const toc = await fetch("/api/toc").then((r) => r.json());
   const topSections = (toc.sections || []).filter((s) => s.level <= 2 && s.title.toUpperCase().includes("PART"));
+  const groups = new Map();
+  for (const s of topSections) {
+    const mPart = s.title.match(/^(PART\s+[A-Z])\b/i);
+    const key = mPart ? mPart[1].toUpperCase() : s.title;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
   const tocEl = document.getElementById("toc-list");
-  tocEl.innerHTML = topSections
-    .map(
-      (s) => `
-      <button type="button" class="toc-btn" data-page="${s.start_page}">
-        <span>${esc(s.title)}</span>
-        <span class="muted">p. ${s.start_page}</span>
-      </button>
-    `
-    )
-    .join("");
+  let tocHtml = "";
+  for (const [grpKey, items] of groups.entries()) {
+    if (items.length === 1) {
+      const s = items[0];
+      tocHtml += `
+        <div class="toc-group">
+          <button type="button" class="toc-group-head" data-page="${s.start_page}" title="${esc(s.title)}">
+            <span class="toc-group-title">${esc(toSentenceCase(s.title))}</span>
+            <span class="toc-page">p. ${s.start_page}</span>
+          </button>
+        </div>`;
+    } else {
+      const first = items[0];
+      const grpLabel = toSentenceCase(first.title.replace(/\s+SECTION\s+.*$/i, ""));
+      tocHtml += `
+        <div class="toc-group">
+          <button type="button" class="toc-group-head js-toc-toggle" title="${esc(grpLabel)}">
+            <span class="toc-group-title">${esc(grpLabel)} (${items.length})</span>
+            <span class="toc-page">p. ${first.start_page}</span>
+          </button>
+          <div class="toc-children is-hidden">
+            ${items
+              .map(
+                (s) => `
+              <button type="button" class="toc-btn" data-page="${s.start_page}" title="${esc(s.title)}">
+                <span class="toc-group-title">${esc(toSentenceCase(s.title.replace(/^PART\s+[A-Z]\s*/i, "")))}</span>
+                <span class="toc-page">p. ${s.start_page}</span>
+              </button>`
+              )
+              .join("")}
+          </div>
+        </div>`;
+    }
+  }
+  tocEl.innerHTML = tocHtml;
+  tocEl.querySelectorAll(".js-toc-toggle").forEach((btn) => {
+    btn.addEventListener("click", () => btn.nextElementSibling.classList.toggle("is-hidden"));
+  });
   tocEl.querySelectorAll("[data-page]").forEach((btn) => {
     btn.addEventListener("click", () => openItem("page", Number(btn.dataset.page)));
   });
@@ -408,15 +483,46 @@ async function openItem(kind, id) {
   });
 }
 
-function renderMarkdown(md) {
-  const inline = (s) =>
-    esc(s)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
-      .replace(/\\([*_`])/g, "$1");
+function stripRefLine(md) {
+  return String(md || "").replace(/\n*^\s*Ref:\s*[^\n]+$/gim, "").trim();
+}
 
-  const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+function repairBrokenBullets(md) {
+  const rawLines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+  const fixed = [];
+  for (const line of rawLines) {
+    const t = line.trim();
+    if (
+      fixed.length &&
+      fixed[fixed.length - 1].trim() &&
+      !/^(?:\||#{1,3}\s|>|Note:|Ref:)/i.test(fixed[fixed.length - 1].trim()) &&
+      t &&
+      !/^(?:[-*]|\d+\.|#{1,3}\s|\||>|Note:|Ref:)/i.test(t) &&
+      (/^[,;)\]]/.test(t) || (/^[a-z]/.test(t) && !/[.:;?!]$/.test(fixed[fixed.length - 1].trim())))
+    ) {
+      fixed[fixed.length - 1] += (/^[,;)\]]/.test(t) ? "" : " ") + t;
+    } else {
+      fixed.push(line);
+    }
+  }
+  return fixed.join("\n");
+}
+
+function renderMarkdown(md) {
+  const inline = (s) => {
+    const nbsp = String(s)
+      .replace(/(\d)\s+(\d{3})\b/g, "$1\u00A0$2")
+      .replace(/(\d)\s+(m²|m2|mm|m|kg|hours?|%)\b/gi, "$1\u00A0$2");
+    return esc(nbsp)
+      .replace(/&lt;br\s*\/?&gt;/gi, "<br>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
+      .replace(/\(((?:Cl\.|Clause|Table|Fig\.?)\s*[^)]+)\)/gi, '<code class="inline-ref">($1)</code>')
+      .replace(/\\([*_`])/g, "$1");
+  };
+
+  const lines = repairBrokenBullets(stripRefLine(md)).split("\n");
   const out = [];
   let inList = false;
   let tableRows = [];
@@ -431,13 +537,13 @@ function renderMarkdown(md) {
     if (!tableRows.length) return;
     const rows = tableRows.filter((r) => !/^\s*\|?[\s:-]+\|/.test(r));
     if (rows.length) {
-      out.push('<table class="chat-table"><tbody>');
+      out.push('<div class="chat-table-wrap"><table class="chat-table"><tbody>');
       rows.forEach((r, idx) => {
         const cells = r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
         const tag = idx === 0 ? "th" : "td";
         out.push("<tr>" + cells.map((c) => `<${tag}>${inline(c)}</${tag}>`).join("") + "</tr>");
       });
-      out.push("</tbody></table>");
+      out.push("</tbody></table></div>");
     }
     tableRows = [];
   };
@@ -460,7 +566,9 @@ function renderMarkdown(md) {
     }
     flushList();
     if (!t) continue;
-    if (/^#{1,3}\s+/.test(t)) {
+    if (/^Note:\s*/i.test(t)) {
+      out.push(`<div class="answer-note">${inline(t)}</div>`);
+    } else if (/^#{1,3}\s+/.test(t)) {
       out.push(`<p><strong>${inline(t.replace(/^#{1,3}\s+/, ""))}</strong></p>`);
     } else if (t.startsWith(">")) {
       out.push(`<blockquote>${inline(t.replace(/^>\s*/, ""))}</blockquote>`);
@@ -476,18 +584,73 @@ function renderMarkdown(md) {
 function bindEvents() {
   const resultsPane = document.getElementById("results-pane");
   const sidebarBtn = document.getElementById("btn-toggle-sidebar");
+  const keyModalBtn = document.getElementById("btn-key-modal");
+  const toggleChatBtn = document.getElementById("btn-toggle-chat");
+  const resizerLeft = document.getElementById("resizer-left");
+  const resizerChat = document.getElementById("resizer-chat");
+
+  const sidebarSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>';
+  const keySvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5 19 11"/></svg>';
+  const bookBigSvg = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>';
+
+  if (sidebarBtn) sidebarBtn.innerHTML = sidebarSvg;
+  if (keyModalBtn) keyModalBtn.innerHTML = keySvg;
+  const emptyIcon = document.getElementById("empty-detail-icon");
+  if (emptyIcon) emptyIcon.innerHTML = bookBigSvg;
+
   if (sidebarBtn && resultsPane) {
     sidebarBtn.addEventListener("click", () => {
       const hidden = resultsPane.classList.toggle("is-hidden");
-      sidebarBtn.textContent = hidden ? "Show Panel" : "Hide Panel";
+      if (resizerLeft) resizerLeft.classList.toggle("is-hidden", hidden);
+      sidebarBtn.classList.toggle("is-active", !hidden);
     });
   }
+
+  // Draggable panel resizers
+  const savedLeftW = localStorage.getItem("shilp_left_w");
+  if (savedLeftW && resultsPane) resultsPane.style.width = savedLeftW + "px";
+  const drawerEl = document.getElementById("chat-drawer");
+  const savedChatW = localStorage.getItem("shilp_chat_w");
+  if (savedChatW && drawerEl) drawerEl.style.width = savedChatW + "px";
+
+  const attachDrag = (handle, onMove, onEnd) => {
+    if (!handle) return;
+    handle.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      handle.classList.add("is-dragging");
+      const move = (ev) => onMove(ev);
+      const up = () => {
+        handle.classList.remove("is-dragging");
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        if (onEnd) onEnd();
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    });
+  };
+  attachDrag(
+    resizerLeft,
+    (ev) => {
+      const w = Math.max(240, Math.min(520, ev.clientX));
+      resultsPane.style.width = w + "px";
+    },
+    () => localStorage.setItem("shilp_left_w", String(parseInt(resultsPane.style.width, 10) || 330))
+  );
+  attachDrag(
+    resizerChat,
+    (ev) => {
+      const w = Math.max(340, Math.min(820, window.innerWidth - ev.clientX));
+      drawerEl.style.width = w + "px";
+    },
+    () => localStorage.setItem("shilp_chat_w", String(parseInt(drawerEl.style.width, 10) || 490))
+  );
 
   const qInput = document.getElementById("q-input");
   qInput.addEventListener("input", () => {
     if (resultsPane && resultsPane.classList.contains("is-hidden") && qInput.value.trim()) {
       resultsPane.classList.remove("is-hidden");
-      if (sidebarBtn) sidebarBtn.textContent = "Hide Panel";
+      if (resizerLeft) resizerLeft.classList.remove("is-hidden");
     }
     state.query = qInput.value;
     state.selected = null;
@@ -527,52 +690,523 @@ function bindEvents() {
   });
 
   // Chat drawer
+  const ICONS = {
+    plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    expand: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+    key: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5 19 11"/></svg>',
+    x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+    up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+    down: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',
+    stop: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>',
+    copy: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+    pencil: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+    refresh: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+    chev: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    upThumb: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>',
+    downThumb: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>',
+    book: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>',
+    grid: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18"/></svg>',
+    page: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+  };
+
   const drawer = document.getElementById("chat-drawer");
-  document.getElementById("btn-toggle-chat").addEventListener("click", () => drawer.classList.toggle("is-hidden"));
-  document.getElementById("btn-close-chat").addEventListener("click", () => drawer.classList.add("is-hidden"));
+  const chatHead = document.getElementById("chat-head");
+  const chatInp = document.getElementById("chat-input");
+  const sendBtn = document.getElementById("chat-send");
+  const msgs = document.getElementById("chat-messages");
+  const emptyState = document.getElementById("chat-empty");
+  const jumpBtn = document.getElementById("btn-jump-latest");
+  const modePill = document.getElementById("btn-mode-pill");
+  const modePillLabel = document.getElementById("mode-pill-label");
+  const modePopover = document.getElementById("mode-popover");
+  let userScrolledUp = false;
 
-  document.getElementById("chat-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const inp = document.getElementById("chat-input");
-    const msg = inp.value.trim();
-    if (!msg) return;
-    inp.value = "";
+  document.getElementById("btn-new-chat").innerHTML = ICONS.plus;
+  document.getElementById("btn-expand-chat").innerHTML = ICONS.expand;
+  document.getElementById("btn-chat-key").innerHTML = ICONS.key;
+  document.getElementById("btn-close-chat").innerHTML = ICONS.x;
+  jumpBtn.innerHTML = ICONS.down;
+  sendBtn.innerHTML = ICONS.up;
 
-    const msgs = document.getElementById("chat-messages");
-    msgs.innerHTML += `<div class="chat-msg is-user">${esc(msg)}</div>`;
-    const waitEl = document.createElement("div");
-    waitEl.className = "chat-msg is-bot";
-    waitEl.textContent = "Searching NBC 2026 tables and clauses...";
-    msgs.appendChild(waitEl);
-    msgs.scrollTop = msgs.scrollHeight;
+  const setChatOpen = (open) => {
+    drawer.classList.toggle("is-hidden", !open);
+    if (resizerChat) resizerChat.classList.toggle("is-hidden", !open);
+    if (toggleChatBtn) toggleChatBtn.classList.toggle("is-open", open);
+  };
+  document.getElementById("btn-toggle-chat").addEventListener("click", () => setChatOpen(drawer.classList.contains("is-hidden")));
+  document.getElementById("btn-close-chat").addEventListener("click", () => setChatOpen(false));
+  document.getElementById("btn-expand-chat").addEventListener("click", () => drawer.classList.toggle("is-expanded"));
+  document.getElementById("btn-chat-key").addEventListener("click", () => document.getElementById("btn-key-modal").click());
+  document.getElementById("btn-new-chat").addEventListener("click", () => {
+    if (state.chatAbort) state.chatAbort.abort();
+    msgs.querySelectorAll(".chat-user-row, .chat-answer-wrap").forEach((el) => el.remove());
+    state.chatHistory = [];
+    if (emptyState) emptyState.classList.remove("is-hidden");
+    chatHead.classList.remove("is-scrolled");
+    chatInp.focus();
+  });
 
-    let resp;
-    try {
-      const r = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: msg }),
+  const MODES = [
+    { id: "quick", name: "Quick", desc: "Short answer" },
+    { id: "think", name: "Think", desc: "Checks conditions carefully" },
+    { id: "converse", name: "Converse", desc: "Friendlier tone" },
+  ];
+  const renderModeMenu = () => {
+    modePillLabel.textContent = (MODES.find((m) => m.id === state.chatMode) || MODES[0]).name;
+    modePopover.innerHTML = MODES.map(
+      (m) => `
+        <button type="button" class="mode-opt ${m.id === state.chatMode ? "is-selected" : ""}" data-pick-mode="${m.id}" role="option">
+          <span><span class="mode-opt-name">${m.name}</span><span class="mode-opt-desc">${m.desc}</span></span>
+          <span class="mode-opt-check">${m.id === state.chatMode ? ICONS.check : ""}</span>
+        </button>
+      `
+    ).join("");
+    modePopover.querySelectorAll("[data-pick-mode]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.chatMode = b.dataset.pickMode;
+        localStorage.setItem("shilp_chat_mode", state.chatMode);
+        renderModeMenu();
+        modePopover.classList.add("is-hidden");
+        modePill.setAttribute("aria-expanded", "false");
+        chatInp.focus();
       });
-      resp = await r.json();
-    } catch (err) {
-      resp = { ok: false, error: `Request failed (${err.message}).` };
+    });
+  };
+  renderModeMenu();
+  modePill.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = modePopover.classList.toggle("is-hidden");
+    modePill.setAttribute("aria-expanded", String(!open));
+  });
+  document.addEventListener("click", (e) => {
+    const partPopEl = document.getElementById("part-popover");
+    const partBtnEl = document.getElementById("btn-part-select");
+    if (partPopEl && !partPopEl.contains(e.target) && !partBtnEl.contains(e.target)) {
+      partPopEl.classList.add("is-hidden");
+      partBtnEl.setAttribute("aria-expanded", "false");
+    }
+    if (!modePopover.contains(e.target) && e.target !== modePill) {
+      modePopover.classList.add("is-hidden");
+      modePill.setAttribute("aria-expanded", "false");
+    }
+    msgs.querySelectorAll(".split-menu").forEach((m) => {
+      if (!m.parentElement.contains(e.target)) m.classList.add("is-hidden");
+    });
+  });
+
+  const syncSendBtn = () => {
+    if (state.chatAbort) return;
+    sendBtn.disabled = !chatInp.value.trim();
+  };
+  const autoResizeInput = () => {
+    chatInp.style.height = "auto";
+    chatInp.style.height = Math.min(chatInp.scrollHeight, 148) + "px";
+    syncSendBtn();
+  };
+  const savedDraft = localStorage.getItem("shilp_chat_draft");
+  if (savedDraft) {
+    chatInp.value = savedDraft;
+    autoResizeInput();
+  }
+  chatInp.addEventListener("input", () => {
+    autoResizeInput();
+    localStorage.setItem("shilp_chat_draft", chatInp.value);
+  });
+
+  const scrollToBottom = (force = false) => {
+    if (force || !userScrolledUp) {
+      msgs.scrollTop = msgs.scrollHeight;
+      if (force) {
+        userScrolledUp = false;
+        jumpBtn.classList.add("is-hidden");
+      }
+    }
+  };
+  msgs.addEventListener("scroll", () => {
+    chatHead.classList.toggle("is-scrolled", msgs.scrollTop > 6);
+    const dist = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight;
+    userScrolledUp = dist > 200;
+    jumpBtn.classList.toggle("is-hidden", !userScrolledUp);
+  });
+  jumpBtn.addEventListener("click", () => scrollToBottom(true));
+
+  document.querySelectorAll("[data-starter]").forEach((btn) => {
+    btn.addEventListener("click", () => runChat(btn.dataset.starter, state.chatMode, true));
+  });
+
+  const isTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  let tipEl = null;
+  let tipTimer = null;
+  const hideTip = () => {
+    clearTimeout(tipTimer);
+    if (tipEl) { tipEl.remove(); tipEl = null; }
+  };
+  const bindTooltip = (el, text) => {
+    if (isTouch || !text) return;
+    el.addEventListener("mouseenter", () => {
+      hideTip();
+      tipTimer = setTimeout(() => {
+        tipEl = document.createElement("div");
+        tipEl.className = "shilp-tooltip";
+        tipEl.textContent = text;
+        document.body.appendChild(tipEl);
+        const r = el.getBoundingClientRect();
+        const pr = drawer.getBoundingClientRect();
+        const tr = tipEl.getBoundingClientRect();
+        let left = r.left + r.width / 2 - tr.width / 2;
+        left = Math.max(pr.left + 8, Math.min(left, pr.right - tr.width - 8));
+        let top = r.top - tr.height - 6;
+        if (top < 8) top = r.bottom + 6;
+        tipEl.style.left = `${left}px`;
+        tipEl.style.top = `${top}px`;
+      }, 400);
+    });
+    el.addEventListener("mouseleave", hideTip);
+    el.addEventListener("mousedown", hideTip);
+  };
+
+  const formatChipParts = (c) => {
+    const raw = String(c.label || "").trim();
+    const pg = c.page_number ? `p. ${c.page_number}` : "";
+    if (c.kind === "table") {
+      const tName = raw.replace(/\s*·?\s*\(?p\.\s*\d+\)?/i, "").trim() || "Table";
+      return { code: tName, page: pg };
+    }
+    if (c.kind === "page") {
+      return { code: `Page ${c.page_number || ""}`.trim(), page: "" };
+    }
+    const clCode = raw
+      .replace(/^(?:Cl\.|Clause)\s*/i, "")
+      .replace(/\s*·?\s*\(?p\.\s*\d+\)?/i, "")
+      .trim();
+    return { code: clCode || raw, page: pg };
+  };
+  const mdToPlain = (md) =>
+    String(md || "")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/^#{1,3}\s+/gm, "")
+      .replace(/\*\*([\s\S]+?)\*\*/g, "$1")
+      .replace(/\*([^*\n]+)\*/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/^>\s*/gm, "")
+      .replace(/\|/g, "  ")
+      .trim();
+
+  const copyWithCheck = async (text, iconBtn) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      const orig = iconBtn.innerHTML;
+      iconBtn.innerHTML = ICONS.check;
+      setTimeout(() => { iconBtn.innerHTML = orig; }, 1500);
+    } catch (_) {}
+  };
+
+  const rebuildHistoryFromDom = () => {
+    const hist = [];
+    msgs.querySelectorAll("[data-role]").forEach((el) => {
+      const role = el.dataset.role;
+      const content = el.dataset.raw || "";
+      if ((role === "user" || role === "assistant") && content) hist.push({ role, content });
+    });
+    state.chatHistory = hist.slice(-24);
+  };
+
+  const markLatestAnswer = () => {
+    const wraps = msgs.querySelectorAll(".chat-answer-wrap");
+    wraps.forEach((w, i) => w.classList.toggle("is-latest", i === wraps.length - 1));
+  };
+
+  const startInlineEdit = (userRow) => {
+    const bubble = userRow.querySelector(".chat-bubble-user");
+    const acts = userRow.querySelector(".chat-user-actions");
+    const orig = bubble.dataset.raw || bubble.textContent;
+    if (userRow.querySelector(".chat-edit-box")) return;
+    const box = document.createElement("div");
+    box.className = "chat-edit-box";
+    const ta = document.createElement("textarea");
+    ta.rows = 2;
+    ta.value = orig;
+    const btns = document.createElement("div");
+    btns.className = "chat-edit-btns";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn btn-subtle btn-xs";
+    cancel.textContent = "Cancel";
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "btn btn-primary btn-xs";
+    save.textContent = "Send";
+    btns.append(cancel, save);
+    box.append(ta, btns);
+    bubble.classList.add("is-hidden");
+    acts.classList.add("is-hidden");
+    userRow.appendChild(box);
+    ta.focus();
+
+    const finishCancel = () => {
+      box.remove();
+      bubble.classList.remove("is-hidden");
+      acts.classList.remove("is-hidden");
+    };
+    const submitEdit = () => {
+      const nextQ = ta.value.trim();
+      if (!nextQ) return;
+      while (userRow.nextSibling) userRow.nextSibling.remove();
+      userRow.remove();
+      rebuildHistoryFromDom();
+      runChat(nextQ, state.chatMode, true);
+    };
+    cancel.addEventListener("click", finishCancel);
+    save.addEventListener("click", submitEdit);
+    ta.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); submitEdit(); }
+      if (ev.key === "Escape") finishCancel();
+    });
+  };
+
+  async function runChat(msg, modeToUse, appendUserBubble = true) {
+    if (state.chatAbort) {
+      state.chatAbort.abort();
+      state.chatAbort = null;
+    }
+    if (emptyState) emptyState.classList.add("is-hidden");
+
+    if (appendUserBubble) {
+      const userRow = document.createElement("div");
+      userRow.className = "chat-user-row";
+      const acts = document.createElement("div");
+      acts.className = "chat-user-actions";
+      const uCopy = document.createElement("button");
+      uCopy.type = "button";
+      uCopy.className = "icon-btn-sm";
+      uCopy.title = "Copy message";
+      uCopy.innerHTML = ICONS.copy;
+      uCopy.addEventListener("click", () => copyWithCheck(msg, uCopy));
+      const uEdit = document.createElement("button");
+      uEdit.type = "button";
+      uEdit.className = "icon-btn-sm";
+      uEdit.title = "Edit message";
+      uEdit.innerHTML = ICONS.pencil;
+      uEdit.addEventListener("click", () => startInlineEdit(userRow));
+      acts.append(uCopy, uEdit);
+
+      const bubble = document.createElement("div");
+      bubble.className = "chat-bubble-user";
+      bubble.dataset.role = "user";
+      bubble.dataset.raw = msg;
+      bubble.textContent = msg;
+      userRow.append(acts, bubble);
+      msgs.appendChild(userRow);
     }
 
-    waitEl.innerHTML = resp.ok ? renderMarkdown(resp.answer) : esc(resp.error);
-    if ((resp.citations || []).length) {
+    const ansWrap = document.createElement("div");
+    ansWrap.className = "chat-answer-wrap";
+    ansWrap.dataset.question = msg;
+    ansWrap.dataset.mode = modeToUse;
+    const ansEl = document.createElement("div");
+    ansEl.className = "chat-answer";
+    ansEl.innerHTML = `<span class="chat-loading-dots"><span class="dots-pulse"><span></span><span></span><span></span></span>Checking NBC…</span>`;
+    ansWrap.appendChild(ansEl);
+    msgs.appendChild(ansWrap);
+    markLatestAnswer();
+    scrollToBottom(true);
+
+    const controller = new AbortController();
+    state.chatAbort = controller;
+    sendBtn.disabled = false;
+    sendBtn.type = "button";
+    sendBtn.innerHTML = ICONS.stop;
+    sendBtn.title = "Stop generating";
+
+    let streamedText = "";
+    let finalPayload = null;
+    let errorMsg = null;
+
+    try {
+      const r = await fetch("/api/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: msg, history: state.chatHistory.slice(-24), mode: modeToUse }),
+        signal: controller.signal,
+      });
+      if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() || "";
+        for (const part of parts) {
+          const line = part.split("\n").find((l) => l.startsWith("data: "));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === "delta") {
+            streamedText += ev.text || "";
+            ansEl.innerHTML = renderMarkdown(streamedText);
+            scrollToBottom(false);
+          } else if (ev.type === "done") {
+            finalPayload = ev;
+          } else if (ev.type === "error") {
+            errorMsg = ev.error || "Request failed.";
+          }
+        }
+      }
+    } catch (err) {
+      if (err.name === "AbortError") {
+        errorMsg = streamedText ? null : "Stopped.";
+        if (streamedText) finalPayload = { answer: streamedText, citations: [], mode: modeToUse };
+      } else {
+        errorMsg = `Request failed (${err.message}).`;
+      }
+    } finally {
+      state.chatAbort = null;
+      sendBtn.type = "submit";
+      sendBtn.innerHTML = ICONS.up;
+      sendBtn.title = "Send";
+      syncSendBtn();
+    }
+
+    if (errorMsg) {
+      ansEl.innerHTML = `<p>${esc(errorMsg)}</p>`;
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "cite-btn";
+      retryBtn.innerHTML = `${ICONS.refresh} Retry`;
+      retryBtn.addEventListener("click", () => {
+        ansWrap.remove();
+        runChat(msg, modeToUse, false);
+      });
+      ansWrap.appendChild(retryBtn);
+      scrollToBottom(false);
+      return;
+    }
+
+    const ans = (finalPayload && finalPayload.answer) || streamedText;
+    const usedMode = (finalPayload && finalPayload.mode) || modeToUse;
+    ansEl.dataset.role = "assistant";
+    ansEl.dataset.raw = ans;
+    ansWrap.dataset.mode = usedMode;
+    ansEl.innerHTML = renderMarkdown(ans);
+
+    const citesList = (finalPayload && finalPayload.citations) || [];
+    if (citesList.length) {
       const cites = document.createElement("div");
-      cites.className = "chat-cites";
-      for (const c of resp.citations) {
+      cites.className = "chat-sources";
+      const lbl = document.createElement("span");
+      lbl.className = "chat-sources-label";
+      lbl.textContent = "Sources";
+      cites.appendChild(lbl);
+
+      const renderChip = (c) => {
         const cb = document.createElement("button");
         cb.type = "button";
         cb.className = "cite-btn";
-        cb.textContent = c.label;
-        cb.addEventListener("click", () => openItem(c.kind, Number(c.id)));
-        cites.appendChild(cb);
+        cb.dataset.kind = c.kind;
+        cb.dataset.id = String(c.id);
+        const parts = formatChipParts(c);
+        cb.innerHTML = `<span class="cite-code">${esc(parts.code)}</span>${parts.page ? `<span class="cite-page">${esc(parts.page)}</span>` : ""}`;
+        if (c.preview) bindTooltip(cb, c.preview);
+        cb.addEventListener("click", () => {
+          hideTip();
+          state.terms = msg.split(/\s+/).filter((w) => w.length >= 3);
+          openItem(c.kind, Number(c.id));
+        });
+        return cb;
+      };
+
+      const maxVisible = 3;
+      for (const c of citesList.slice(0, maxVisible)) {
+        cites.appendChild(renderChip(c));
       }
-      waitEl.appendChild(cites);
+      if (citesList.length > maxVisible) {
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "cite-btn";
+        moreBtn.textContent = `+${citesList.length - maxVisible}`;
+        moreBtn.addEventListener("click", () => {
+          moreBtn.remove();
+          for (const c of citesList.slice(maxVisible)) {
+            cites.appendChild(renderChip(c));
+          }
+        });
+        cites.appendChild(moreBtn);
+      }
+      ansWrap.appendChild(cites);
     }
-    msgs.scrollTop = msgs.scrollHeight;
+
+    const actions = document.createElement("div");
+    actions.className = "chat-msg-actions";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "icon-btn-sm";
+    copyBtn.setAttribute("aria-label", "Copy");
+    copyBtn.innerHTML = ICONS.copy;
+    bindTooltip(copyBtn, "Copy");
+    copyBtn.addEventListener("click", () => copyWithCheck(mdToPlain(ans), copyBtn));
+
+    const regenBtn = document.createElement("button");
+    regenBtn.type = "button";
+    regenBtn.className = "icon-btn-sm";
+    regenBtn.setAttribute("aria-label", "Regenerate");
+    regenBtn.innerHTML = ICONS.refresh;
+    bindTooltip(regenBtn, "Regenerate");
+    regenBtn.addEventListener("click", () => {
+      hideTip();
+      ansWrap.remove();
+      rebuildHistoryFromDom();
+      runChat(msg, state.chatMode, false);
+    });
+
+    actions.append(copyBtn, regenBtn);
+    ansWrap.appendChild(actions);
+
+    rebuildHistoryFromDom();
+    markLatestAnswer();
+    scrollToBottom(false);
+  }
+
+  sendBtn.addEventListener("click", () => {
+    if (state.chatAbort) state.chatAbort.abort();
+  });
+
+  chatInp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!state.chatAbort) {
+        const msg = chatInp.value.trim();
+        if (msg) {
+          chatInp.value = "";
+          localStorage.removeItem("shilp_chat_draft");
+          autoResizeInput();
+          runChat(msg, state.chatMode, true);
+        }
+      }
+      return;
+    }
+    if (e.key === "ArrowUp" && !chatInp.value.trim()) {
+      const rows = msgs.querySelectorAll(".chat-user-row");
+      const lastRow = rows[rows.length - 1];
+      if (lastRow) {
+        e.preventDefault();
+        startInlineEdit(lastRow);
+      }
+    }
+  });
+
+  document.getElementById("chat-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (state.chatAbort) return;
+    const msg = chatInp.value.trim();
+    if (!msg) return;
+    chatInp.value = "";
+    localStorage.removeItem("shilp_chat_draft");
+    autoResizeInput();
+    runChat(msg, state.chatMode, true);
   });
 
   // Key modal

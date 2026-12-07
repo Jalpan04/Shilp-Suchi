@@ -78,7 +78,7 @@ def search_book(
                 "snippet": f"{r['row_count']} rows x {r['col_count']} cols", "score": 1000.0,
             })
         fig_rows = _dedup_figures(
-            conn.execute("SELECT id, fig_no, caption, part_name, page_number, bbox_json FROM figures WHERE page_number = ?", (pno,)).fetchall()
+            conn.execute("SELECT id, fig_no, caption, part_name, page_number, bbox_json, length(image_blob) AS blob_len FROM figures WHERE page_number = ?", (pno,)).fetchall()
         )
         for r in fig_rows:
             results.append({
@@ -294,10 +294,14 @@ def search_book(
 
 
 def _dedup_figures(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
-    """Drop sub-cropped or caption-only duplicate figures on the same page."""
+    """Drop blank decorative crops and sub-cropped/caption-only duplicate figures on the same page."""
     parsed: list[tuple[int, dict[str, Any], list[float] | None, float]] = []
     for idx, r in enumerate(rows):
         d = dict(r)
+        blob_len = d.pop("blob_len", None)
+        fno_chk = (d.get("fig_no") or "").strip().lower()
+        if blob_len is not None and int(blob_len) < 1200 and fno_chk.startswith("figure (p."):
+            continue
         bbox: list[float] | None = None
         area = 0.0
         raw_bb = d.pop("bbox_json", None)
@@ -352,7 +356,7 @@ def get_item_detail(conn: sqlite3.Connection, kind: str, item_id: int) -> dict[s
             dict(r) for r in conn.execute("SELECT id, clause_no, heading FROM clauses WHERE page_number = ? ORDER BY id", (pno,)).fetchall()
         ]
         related_figures = _dedup_figures(
-            conn.execute("SELECT id, fig_no, caption, bbox_json FROM figures WHERE page_number = ? ORDER BY id", (pno,)).fetchall()
+            conn.execute("SELECT id, fig_no, caption, bbox_json, length(image_blob) AS blob_len FROM figures WHERE page_number = ? ORDER BY id", (pno,)).fetchall()
         )
         return {
             "kind": "table",
@@ -383,7 +387,7 @@ def get_item_detail(conn: sqlite3.Connection, kind: str, item_id: int) -> dict[s
             for t in conn.execute("SELECT * FROM book_tables WHERE page_number = ? ORDER BY id", (pno,)).fetchall()
         ]
         related_figures = _dedup_figures(
-            conn.execute("SELECT id, fig_no, caption, width_px, height_px, bbox_json FROM figures WHERE page_number = ? ORDER BY id", (pno,)).fetchall()
+            conn.execute("SELECT id, fig_no, caption, width_px, height_px, bbox_json, length(image_blob) AS blob_len FROM figures WHERE page_number = ? ORDER BY id", (pno,)).fetchall()
         )
         return {
             "kind": "clause",
@@ -424,7 +428,7 @@ def get_item_detail(conn: sqlite3.Connection, kind: str, item_id: int) -> dict[s
             for t in conn.execute("SELECT * FROM book_tables WHERE page_number = ? ORDER BY id", (pno,)).fetchall()
         ]
         figures = _dedup_figures(
-            conn.execute("SELECT id, fig_no, caption, bbox_json FROM figures WHERE page_number = ? ORDER BY id", (pno,)).fetchall()
+            conn.execute("SELECT id, fig_no, caption, bbox_json, length(image_blob) AS blob_len FROM figures WHERE page_number = ? ORDER BY id", (pno,)).fetchall()
         )
         clauses = [
             dict(c) for c in conn.execute("SELECT id, clause_no, heading, text FROM clauses WHERE page_number = ? ORDER BY id", (pno,)).fetchall()

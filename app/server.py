@@ -6,10 +6,11 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Body
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+import json
 
-from .chatbot import answer_with_rag, load_ai_settings
+from .chatbot import answer_with_rag, load_ai_settings, stream_answer_with_rag
 from .db import get_ui_dir, init_user_db, ruleze_db, user_db
 from .search import get_item_detail, search_book
 
@@ -126,8 +127,34 @@ def api_chat(payload: dict[str, Any] = Body(...)):
     question = str(payload.get("question") or "").strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
+    history = payload.get("history")
+    if not isinstance(history, list):
+        history = []
+    mode = str(payload.get("mode") or "quick").strip().lower()
+    if mode not in ("quick", "think", "converse"):
+        mode = "quick"
     with ruleze_db() as conn:
-        return answer_with_rag(conn, question)
+        return answer_with_rag(conn, question, history=history, mode=mode)
+
+
+@app.post("/api/chat/stream")
+def api_chat_stream(payload: dict[str, Any] = Body(...)):
+    question = str(payload.get("question") or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+    history = payload.get("history")
+    if not isinstance(history, list):
+        history = []
+    mode = str(payload.get("mode") or "quick").strip().lower()
+    if mode not in ("quick", "think", "converse"):
+        mode = "quick"
+
+    def _gen():
+        with ruleze_db() as conn:
+            for ev in stream_answer_with_rag(conn, question, history=history, mode=mode):
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(_gen(), media_type="text/event-stream")
 
 
 ui_dir = get_ui_dir()

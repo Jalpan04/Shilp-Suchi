@@ -7,80 +7,127 @@
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark">SS</div>
-        <div>
-          <div class="brand-name">Shilp Suchi</div>
-          <div class="brand-sub" id="book-stats">NBC 2026 · Loading...</div>
+    <header class="header-shell">
+      <div class="topbar">
+        <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="Toggle lookup panel" aria-label="Toggle lookup panel"></button>
+        <div class="brand">
+          <div class="brand-mark">SS</div>
+          <div>
+            <div class="brand-name">Shilp Suchi</div>
+            <div class="brand-sub" id="book-stats">NBC 2026 · Loading…</div>
+          </div>
+        </div>
+
+        <div class="search-wrap">
+          <input
+            type="search"
+            id="q-input"
+            class="search-input"
+            placeholder="Search NBC 2026…"
+            autocomplete="off"
+            autofocus
+          />
+          <span class="kbd-hint">Ctrl+K</span>
+        </div>
+
+        <div class="top-actions">
+          <button type="button" class="icon-btn" id="btn-key-modal" title="API Key settings" aria-label="API Key settings"></button>
+          <button type="button" class="btn btn-primary" id="btn-toggle-chat">Ask Shilp Sawal</button>
         </div>
       </div>
 
-      <div class="search-wrap">
-        <input
-          type="search"
-          id="q-input"
-          class="search-input"
-          placeholder="Search numbers, tables, clauses (e.g. travel distance, 1.25, 4.4.2.2, Table 5, p. 2772)..."
-          autocomplete="off"
-          autofocus
-        />
-        <span class="kbd-hint">Ctrl+K</span>
-      </div>
-
-      <div class="top-actions">
-        <button type="button" class="btn btn-subtle" id="btn-key-modal">API Key</button>
-        <button type="button" class="btn btn-primary" id="btn-toggle-chat">Ask Shilp Sawal</button>
+      <div class="filterbar">
+        <div class="kind-pills" role="group">
+          <button type="button" class="pill is-active" data-kind="all">All</button>
+          <button type="button" class="pill" data-kind="table">Tables &amp; Numbers</button>
+          <button type="button" class="pill" data-kind="clause">Clauses</button>
+          <button type="button" class="pill" data-kind="figure">Diagrams</button>
+        </div>
+        <div class="part-dropdown-wrap" id="part-dropdown-wrap">
+          <button type="button" class="part-select-btn" id="btn-part-select" aria-haspopup="listbox" aria-expanded="false">
+            <span id="part-select-label">All Parts (SP 7 2026)</span>
+            <span class="mode-chev">▾</span>
+          </button>
+          <div id="part-popover" class="part-popover is-hidden" role="listbox"></div>
+          <select id="part-filter" class="is-hidden" aria-hidden="true">
+            <option value="">All Parts (SP 7 2026)</option>
+          </select>
+        </div>
+        <span id="query-meta" class="query-meta"></span>
       </div>
     </header>
-
-    <div class="filterbar">
-      <button type="button" class="btn btn-subtle btn-xs" id="btn-toggle-sidebar" title="Toggle Lookup Panel">Hide Panel</button>
-      <div class="kind-pills" role="group">
-        <button type="button" class="pill is-active" data-kind="all">All</button>
-        <button type="button" class="pill" data-kind="table">Tables &amp; Numbers</button>
-        <button type="button" class="pill" data-kind="clause">Clauses</button>
-        <button type="button" class="pill" data-kind="figure">Diagrams</button>
-      </div>
-      <select id="part-filter" class="part-select">
-        <option value="">All Parts (SP 7 2026)</option>
-      </select>
-      <span id="query-meta" class="query-meta"></span>
-    </div>
 
     <main class="workspace" id="workspace">
       <section class="pane-list" id="results-pane">
         <div class="welcome-box" id="welcome-box">
-          <div class="welcome-title">Instant NBC 2026 Lookup</div>
-          <p class="welcome-sub">Try a quick jump or start typing any term, clause number, or dimension above:</p>
+          <div class="welcome-title">Quick lookup</div>
           <div class="quick-chips" id="quick-chips"></div>
-          <div class="welcome-title" style="margin-top:18px;">Browse Parts</div>
+          <div class="welcome-title" style="margin-top:20px;">Browse parts</div>
           <div class="toc-list" id="toc-list"></div>
         </div>
         <div class="results-list" id="results-list"></div>
       </section>
+      <div class="resizer" id="resizer-left" title="Drag to resize"></div>
 
       <section class="pane-detail" id="detail-pane">
-        <div class="empty-detail">Select a table, clause, or diagram on the left to inspect exact numbers and details.</div>
+        <div class="empty-detail" id="detail-empty">
+          <div class="empty-detail-icon" id="empty-detail-icon"></div>
+          <h2 class="empty-detail-title">NBC 2026 Reference</h2>
+          <p class="empty-detail-sub">Press <kbd>Ctrl+K</kbd> to search, browse parts on the left, or jump straight to a common check:</p>
+          <div class="empty-shortcuts">
+            <button type="button" class="shortcut-card" data-jump="travel distance">Travel distance</button>
+            <button type="button" class="shortcut-card" data-jump="staircase width">Staircase width</button>
+            <button type="button" class="shortcut-card" data-jump="exit doorway width">Exit doorway width</button>
+            <button type="button" class="shortcut-card" data-jump="Table 5">Table 5</button>
+          </div>
+        </div>
       </section>
+      <div class="resizer is-hidden" id="resizer-chat" title="Drag to resize"></div>
 
       <aside class="chat-drawer is-hidden" id="chat-drawer">
-        <div class="chat-head">
-          <div>
-            <strong>Shilp Sawal</strong>
-            <div class="chat-sub" id="chat-provider-badge">Answers grounded in NBC 2026 database</div>
+        <div class="chat-head" id="chat-head">
+          <div class="chat-head-left" title="NBC 2026 answers while you design">
+            <div class="chat-logo">SS</div>
+            <span class="chat-title">Shilp Sawal</span>
           </div>
-          <button type="button" class="btn btn-subtle btn-xs" id="btn-close-chat">Close</button>
+          <div class="chat-head-actions">
+            <button type="button" class="icon-btn" id="btn-new-chat" title="New chat" aria-label="New chat"></button>
+            <button type="button" class="icon-btn" id="btn-expand-chat" title="Expand panel" aria-label="Expand panel"></button>
+            <button type="button" class="icon-btn" id="btn-chat-key" title="API Key settings" aria-label="API Key settings"></button>
+            <button type="button" class="icon-btn" id="btn-close-chat" title="Close" aria-label="Close"></button>
+          </div>
         </div>
         <div class="chat-messages" id="chat-messages">
-          <div class="chat-msg is-bot">
-            Ask any NBC 2026 question. I retrieve matching tables and clauses locally first and cite exact pages.
+          <div class="chat-empty" id="chat-empty">
+            <div class="chat-empty-logo">SS</div>
+            <h3 class="chat-empty-title">Shilp Sawal</h3>
+            <p class="chat-empty-sub">NBC 2026 answers while you design.</p>
+            <div class="starter-grid" id="starter-grid">
+              <button type="button" class="starter-card" data-starter="Staircase width for a school">Staircase width for a school</button>
+              <button type="button" class="starter-card" data-starter="Travel distance for assembly">Travel distance for assembly</button>
+              <button type="button" class="starter-card" data-starter="Toilets for a 400-seat auditorium">Toilets for a 400-seat auditorium</button>
+              <button type="button" class="starter-card" data-starter="Fire lift requirement">Fire lift requirement</button>
+            </div>
           </div>
         </div>
-        <form class="chat-form" id="chat-form">
-          <input type="text" id="chat-input" class="chat-input" placeholder="Ask e.g. Max travel distance for assembly?" />
-          <button type="submit" class="btn btn-primary btn-sm" id="chat-send">Ask</button>
-        </form>
+        <button type="button" id="btn-jump-latest" class="jump-latest is-hidden" title="Jump to latest" aria-label="Jump to latest"></button>
+        <div class="chat-composer-wrap">
+          <div class="chat-fade"></div>
+          <form class="chat-composer" id="chat-form">
+            <textarea id="chat-input" class="chat-input" rows="2" placeholder="Ask about NBC 2026…"></textarea>
+            <div class="chat-composer-bar">
+              <div class="mode-menu-wrap">
+                <button type="button" id="btn-mode-pill" class="mode-pill" aria-haspopup="listbox" aria-expanded="false">
+                  <span id="mode-pill-label">Quick</span>
+                  <span class="mode-chev">▾</span>
+                </button>
+                <div id="mode-popover" class="mode-popover is-hidden" role="listbox"></div>
+              </div>
+              <button type="submit" class="send-circle" id="chat-send" disabled aria-label="Send" title="Send"></button>
+            </div>
+          </form>
+          <div class="chat-disclaimer">Shilp Sawal can make mistakes. Verify against the code before submission.</div>
+        </div>
       </aside>
     </main>
 
@@ -103,7 +150,16 @@
         </label>
         <label class="field">
           <span>Model (leave blank for fast default)</span>
-          <input type="text" id="ai-model" class="input" placeholder="e.g. gemini-2.5-flash" />
+          <input type="text" id="ai-model" class="input" list="ai-model-options" placeholder="e.g. gemini-3.8-flash" />
+          <datalist id="ai-model-options">
+            <option value="gemini-3.8-flash"></option>
+            <option value="gemini-4-hydrogen"></option>
+            <option value="gemini-3.5-flash-lite"></option>
+            <option value="openai/gpt-oss-120b"></option>
+            <option value="gpt-4o-mini"></option>
+            <option value="claude-3-5-haiku-latest"></option>
+            <option value="qwen2.5:7b"></option>
+          </datalist>
         </label>
         <label class="field">
           <span>API Key <small id="ai-key-status" class="muted"></small></span>
