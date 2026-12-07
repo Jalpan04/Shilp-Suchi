@@ -1,9 +1,12 @@
-name: Build Shilp Suchi macOS
+name: Build & Release Shilp Suchi
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-macos:
@@ -18,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller pillow
 
       - name: Build ShilpSuchi.app
         run: python build_exe.py
@@ -38,3 +41,62 @@ jobs:
           path: |
             ShilpSuchi-Mac.dmg
             ShilpSuchi-Mac.pkg
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pillow
+
+      - name: Build ShilpSuchi.exe
+        run: python build_exe.py
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/ShilpSuchi -DestinationPath ShilpSuchi-Windows.zip -Force
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShilpSuchi-Windows-Package
+          path: ShilpSuchi-Windows.zip
+
+  release:
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS installers
+        uses: actions/download-artifact@v4
+        with:
+          name: ShilpSuchi-macOS-Installers
+          path: release-assets
+
+      - name: Download Windows package
+        uses: actions/download-artifact@v4
+        with:
+          name: ShilpSuchi-Windows-Package
+          path: release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Shilp Suchi (Latest Build)
+          make_latest: true
+          body: |
+            Direct downloads for **Shilp Suchi** (NBC 2026 Instant Search & Shilp Sawal):
+            - **Windows**: Download `ShilpSuchi-Windows.zip`, extract, and run `ShilpSuchi.exe`.
+            - **macOS (Apple Silicon / Intel)**: Download `ShilpSuchi-Mac.dmg` (drag to Applications) or `ShilpSuchi-Mac.pkg` (installer).
+          files: |
+            release-assets/ShilpSuchi-Windows.zip
+            release-assets/ShilpSuchi-Mac.dmg
+            release-assets/ShilpSuchi-Mac.pkg

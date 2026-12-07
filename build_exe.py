@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent
 
 def main() -> None:
     sep = os.pathsep
+    icon_path = ROOT / "ui" / "static" / ("logo-suchi.png" if sys.platform == "darwin" else "app.ico")
     cmd = [
         sys.executable,
         "-m",
@@ -22,6 +23,7 @@ def main() -> None:
         "--windowed",
         "--name",
         "ShilpSuchi",
+        *(["--icon", str(icon_path)] if icon_path.exists() else []),
         "--add-data",
         f"ui{sep}ui",
         "--add-data",

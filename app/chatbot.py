@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -25,7 +26,6 @@ _DEFAULT_MODELS = {
 }
 _GEMINI_FAST_REWRITE_MODEL = "gemini-3.5-flash-lite"
 _THINK_MODEL = "gemini-3.8-flash"
-_TEMP_GEMINI_KEY = "AQ.Ab8RN6I7hReKSNxR5eWDp6zpYaAX1G011cwyIt1wG5LGpn16fg"
 
 _HTTP_CLIENT = httpx.Client(timeout=30.0)
 
@@ -38,7 +38,7 @@ def load_ai_settings() -> dict[str, Any]:
     model = str(cfg.get("model", "")).strip() or _DEFAULT_MODELS.get(provider, "gemini-3.8-flash")
     api_key = str(cfg.get("api_key", "")).strip()
     if provider == "gemini" and not api_key:
-        api_key = _TEMP_GEMINI_KEY
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     return {"provider": provider, "model": model, "api_key": api_key}
 
 
