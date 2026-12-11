@@ -72,6 +72,10 @@ def init_user_db() -> None:
     conn = sqlite3.connect(str(p), check_same_thread=False, timeout=15.0)
     try:
         conn.executescript(USER_SCHEMA_SQL)
+        try:
+            conn.execute("ALTER TABLE chat_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
         conn.commit()
     finally:
         conn.close()

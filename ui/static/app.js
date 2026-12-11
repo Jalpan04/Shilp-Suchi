@@ -23,6 +23,7 @@ const state = {
   terms: [],
   selected: null,
   timer: null,
+  chatSessionId: null,
   chatHistory: [],
   chatMode: localStorage.getItem("shilp_chat_mode") || "quick",
   chatAbort: null,
@@ -59,6 +60,10 @@ function highlightHtml(text, terms) {
 
 async function init() {
   const stats = await fetch("/api/stats").then((r) => r.json());
+  if (!stats.ai_configured && sessionStorage.getItem("shilp_onboarding_dismissed") !== "1") {
+    const obModal = document.getElementById("onboarding-modal");
+    if (obModal) obModal.classList.remove("is-hidden");
+  }
   const m = stats.meta || {};
   document.getElementById("book-stats").textContent =
     `NBC 2026 · ${Number(m.clauses_count || 0).toLocaleString()} clauses · ${Number(m.tables_count || 0).toLocaleString()} tables · ${Number(m.figures_count || 0).toLocaleString()} diagrams`;
@@ -582,69 +587,114 @@ function renderMarkdown(md) {
 }
 
 function bindEvents() {
+  const workspaceEl = document.getElementById("workspace");
   const resultsPane = document.getElementById("results-pane");
+  const quickScrim = document.getElementById("quick-scrim");
   const sidebarBtn = document.getElementById("btn-toggle-sidebar");
   const keyModalBtn = document.getElementById("btn-key-modal");
   const toggleChatBtn = document.getElementById("btn-toggle-chat");
-  const resizerLeft = document.getElementById("resizer-left");
-  const resizerChat = document.getElementById("resizer-chat");
 
-  const sidebarSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>';
-  const keySvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5 19 11"/></svg>';
+  const panelLeftSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>';
+  const panelLeftCloseSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>';
+  const keyRoundSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>';
   const bookBigSvg = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>';
 
-  if (sidebarBtn) sidebarBtn.innerHTML = sidebarSvg;
-  if (keyModalBtn) keyModalBtn.innerHTML = keySvg;
+  if (keyModalBtn) keyModalBtn.innerHTML = keyRoundSvg;
   const emptyIcon = document.getElementById("empty-detail-icon");
   if (emptyIcon) emptyIcon.innerHTML = bookBigSvg;
 
-  if (sidebarBtn && resultsPane) {
-    sidebarBtn.addEventListener("click", () => {
-      const hidden = resultsPane.classList.toggle("is-hidden");
-      if (resizerLeft) resizerLeft.classList.toggle("is-hidden", hidden);
-      sidebarBtn.classList.toggle("is-active", !hidden);
-    });
+  // 3-boolean Panel State Machine (persisted in localStorage)
+  let quickOpen = localStorage.getItem("shilp_quick_open") !== "0";
+  let historyOpen = localStorage.getItem("shilp_history_open") === "1";
+  let chatOpen = localStorage.getItem("shilp_chat_open") === "1";
+  let quickOverlayOpen = false;
+  let chatExpanded = false;
+
+  const isNarrow = () => window.innerWidth < 1100;
+
+  function setPaneCollapsed(el, collapsed) {
+    if (!el) return;
+    if (collapsed) {
+      el.setAttribute("inert", "");
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        el.classList.add("is-collapsed-pane");
+      } else {
+        clearTimeout(el._hideTimer);
+        el._hideTimer = setTimeout(() => {
+          if (el.hasAttribute("inert")) el.classList.add("is-collapsed-pane");
+        }, 250);
+      }
+    } else {
+      clearTimeout(el._hideTimer);
+      el.removeAttribute("inert");
+      el.classList.remove("is-collapsed-pane");
+    }
   }
 
-  // Draggable panel resizers
-  const savedLeftW = localStorage.getItem("shilp_left_w");
-  if (savedLeftW && resultsPane) resultsPane.style.width = savedLeftW + "px";
-  const drawerEl = document.getElementById("chat-drawer");
-  const savedChatW = localStorage.getItem("shilp_chat_w");
-  if (savedChatW && drawerEl) drawerEl.style.width = savedChatW + "px";
+  function syncLayout() {
+    if (!chatOpen) historyOpen = false;
+    const useOverlay = isNarrow() || historyOpen;
 
-  const attachDrag = (handle, onMove, onEnd) => {
-    if (!handle) return;
-    handle.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      handle.classList.add("is-dragging");
-      const move = (ev) => onMove(ev);
-      const up = () => {
-        handle.classList.remove("is-dragging");
-        document.removeEventListener("mousemove", move);
-        document.removeEventListener("mouseup", up);
-        if (onEnd) onEnd();
-      };
-      document.addEventListener("mousemove", move);
-      document.addEventListener("mouseup", up);
+    localStorage.setItem("shilp_quick_open", quickOpen ? "1" : "0");
+    localStorage.setItem("shilp_history_open", historyOpen ? "1" : "0");
+    localStorage.setItem("shilp_chat_open", chatOpen ? "1" : "0");
+
+    workspaceEl.classList.toggle("is-chat-open", chatOpen);
+    workspaceEl.classList.toggle("is-chat-expanded", chatOpen && chatExpanded);
+    workspaceEl.classList.toggle("is-history-open", chatOpen && historyOpen);
+    workspaceEl.classList.toggle("is-quick-closed", !quickOpen || useOverlay);
+
+    if (resultsPane) {
+      resultsPane.classList.toggle("is-overlay", useOverlay);
+      resultsPane.classList.toggle("is-overlay-open", useOverlay && quickOverlayOpen);
+    }
+    if (quickScrim) quickScrim.classList.toggle("is-hidden", !(useOverlay && quickOverlayOpen));
+
+    const quickVisible = useOverlay ? quickOverlayOpen : quickOpen;
+    setPaneCollapsed(resultsPane, !quickVisible);
+    setPaneCollapsed(document.getElementById("chat-history-sidebar"), !(chatOpen && historyOpen));
+    setPaneCollapsed(document.getElementById("chat-drawer"), !chatOpen);
+
+    if (sidebarBtn) {
+      sidebarBtn.innerHTML = quickVisible ? panelLeftCloseSvg : panelLeftSvg;
+      sidebarBtn.classList.toggle("is-active", quickVisible);
+    }
+    if (toggleChatBtn) toggleChatBtn.classList.toggle("is-open", chatOpen);
+
+    const histBtn = document.getElementById("btn-chat-history");
+    const newChatHeadBtn = document.getElementById("btn-new-chat");
+    if (histBtn) histBtn.classList.toggle("is-active", historyOpen);
+    if (newChatHeadBtn) newChatHeadBtn.classList.toggle("is-hidden", historyOpen);
+  }
+
+  if (sidebarBtn) {
+    sidebarBtn.addEventListener("click", () => {
+      if (isNarrow() || historyOpen) {
+        quickOverlayOpen = !quickOverlayOpen;
+      } else {
+        quickOpen = !quickOpen;
+      }
+      syncLayout();
     });
-  };
-  attachDrag(
-    resizerLeft,
-    (ev) => {
-      const w = Math.max(240, Math.min(520, ev.clientX));
-      resultsPane.style.width = w + "px";
-    },
-    () => localStorage.setItem("shilp_left_w", String(parseInt(resultsPane.style.width, 10) || 330))
-  );
-  attachDrag(
-    resizerChat,
-    (ev) => {
-      const w = Math.max(340, Math.min(820, window.innerWidth - ev.clientX));
-      drawerEl.style.width = w + "px";
-    },
-    () => localStorage.setItem("shilp_chat_w", String(parseInt(drawerEl.style.width, 10) || 490))
-  );
+  }
+  if (quickScrim) {
+    quickScrim.addEventListener("click", () => {
+      quickOverlayOpen = false;
+      syncLayout();
+    });
+  }
+  window.addEventListener("resize", () => {
+    if (!isNarrow() && !historyOpen) quickOverlayOpen = false;
+    syncLayout();
+  });
+  if (resultsPane) {
+    resultsPane.addEventListener("click", (e) => {
+      if (resultsPane.classList.contains("is-overlay-open") && e.target.closest(".chip, .toc-item, .res-item")) {
+        quickOverlayOpen = false;
+        syncLayout();
+      }
+    });
+  }
 
   const qInput = document.getElementById("q-input");
   qInput.addEventListener("input", () => {
@@ -691,20 +741,28 @@ function bindEvents() {
 
   // Chat drawer
   const ICONS = {
-    plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
-    expand: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
-    key: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5 19 11"/></svg>',
-    x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
-    up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
-    down: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',
+    plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
+    squarePen: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>',
+    history: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>',
+    panelLeftClose: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>',
+    expand: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>',
+    minimize: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/></svg>',
+    x: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+    xSm: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+    up: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>',
+    down: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>',
     stop: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>',
-    copy: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
-    check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
-    pencil: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
-    refresh: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
-    chev: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
-    upThumb: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>',
-    downThumb: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>',
+    copy: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+    pencil: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+    refresh: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+    chev: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    zap: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>',
+    search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+    star: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    starFilled: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    trash2: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>',
+    msgSquare: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     book: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>',
     grid: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18"/></svg>',
     page: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
@@ -722,35 +780,349 @@ function bindEvents() {
   const modePopover = document.getElementById("mode-popover");
   let userScrolledUp = false;
 
-  document.getElementById("btn-new-chat").innerHTML = ICONS.plus;
+  document.getElementById("btn-chat-history").innerHTML = ICONS.history;
+  document.getElementById("btn-close-history").innerHTML = ICONS.panelLeftClose;
+  document.getElementById("btn-new-chat").innerHTML = ICONS.squarePen;
   document.getElementById("btn-expand-chat").innerHTML = ICONS.expand;
-  document.getElementById("btn-chat-key").innerHTML = ICONS.key;
   document.getElementById("btn-close-chat").innerHTML = ICONS.x;
+  document.getElementById("chs-new-chat").innerHTML = `${ICONS.plus}<span>New chat</span>`;
+  document.getElementById("chs-search-icon").innerHTML = ICONS.search;
+  document.getElementById("mode-pill-icon").innerHTML = ICONS.zap;
+  document.getElementById("mode-pill-chev").innerHTML = ICONS.chev;
   jumpBtn.innerHTML = ICONS.down;
   sendBtn.innerHTML = ICONS.up;
 
   const setChatOpen = (open) => {
-    drawer.classList.toggle("is-hidden", !open);
-    if (resizerChat) resizerChat.classList.toggle("is-hidden", !open);
-    if (toggleChatBtn) toggleChatBtn.classList.toggle("is-open", open);
+    chatOpen = !!open;
+    if (!chatOpen) historyOpen = false;
+    syncLayout();
+    if (chatOpen && historyOpen) loadChatList();
   };
-  document.getElementById("btn-toggle-chat").addEventListener("click", () => setChatOpen(drawer.classList.contains("is-hidden")));
+  syncLayout();
+  if (chatOpen && historyOpen) loadChatList();
+
+  document.getElementById("btn-toggle-chat").addEventListener("click", () => setChatOpen(!chatOpen));
   document.getElementById("btn-close-chat").addEventListener("click", () => setChatOpen(false));
-  document.getElementById("btn-expand-chat").addEventListener("click", () => drawer.classList.toggle("is-expanded"));
-  document.getElementById("btn-chat-key").addEventListener("click", () => document.getElementById("btn-key-modal").click());
+  document.getElementById("btn-expand-chat").addEventListener("click", () => {
+    chatExpanded = !chatExpanded;
+    const expBtn = document.getElementById("btn-expand-chat");
+    expBtn.innerHTML = chatExpanded ? ICONS.minimize : ICONS.expand;
+    expBtn.title = chatExpanded ? "Collapse panel" : "Expand panel";
+    syncLayout();
+  });
+  document.getElementById("btn-chat-history").addEventListener("click", () => {
+    historyOpen = !historyOpen;
+    if (historyOpen) {
+      quickOverlayOpen = false;
+      loadChatList();
+    }
+    syncLayout();
+  });
+  document.getElementById("btn-close-history").addEventListener("click", () => {
+    historyOpen = false;
+    syncLayout();
+  });
+
+  // Keyboard shortcuts: Ctrl+B (Quick lookup), Ctrl+Shift+H (History), Ctrl+Shift+O (New chat), Esc (Close overlay)
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && quickOverlayOpen) {
+      quickOverlayOpen = false;
+      syncLayout();
+      return;
+    }
+    if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      if (sidebarBtn) sidebarBtn.click();
+    } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "h") {
+      e.preventDefault();
+      if (!chatOpen) setChatOpen(true);
+      historyOpen = !historyOpen;
+      if (historyOpen) { quickOverlayOpen = false; loadChatList(); }
+      syncLayout();
+    } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      if (!chatOpen) setChatOpen(true);
+      document.getElementById("btn-new-chat").click();
+    }
+  });
   document.getElementById("btn-new-chat").addEventListener("click", () => {
     if (state.chatAbort) state.chatAbort.abort();
     msgs.querySelectorAll(".chat-user-row, .chat-answer-wrap").forEach((el) => el.remove());
+    state.chatSessionId = null;
     state.chatHistory = [];
     if (emptyState) emptyState.classList.remove("is-hidden");
     chatHead.classList.remove("is-scrolled");
     chatInp.focus();
   });
 
+  // Claude-style Left Chat History Sidebar
+  const historyList = document.getElementById("chat-history-list");
+  const chsSearch = document.getElementById("chs-search");
+  let allSavedChats = [];
+  let saveChatTimer = null;
+
+  async function saveCurrentChat() {
+    if (!state.chatHistory.length) return;
+    try {
+      const res = await fetch("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: state.chatSessionId,
+          mode: state.chatMode,
+          messages: state.chatHistory,
+        }),
+      }).then((r) => r.json());
+      if (res && res.ok && res.id) {
+        state.chatSessionId = res.id;
+        loadChatList();
+      }
+    } catch (_) {}
+  }
+
+  function scheduleSaveChat() {
+    clearTimeout(saveChatTimer);
+    saveChatTimer = setTimeout(() => {
+      if (!state.chatAbort && state.chatHistory.length) saveCurrentChat();
+    }, 600);
+  }
+
+  new MutationObserver(() => scheduleSaveChat()).observe(msgs, { childList: true, subtree: true });
+
+  function dateGroup(isoStr) {
+    if (!isoStr) return "Older";
+    const d = new Date(isoStr);
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const diffDays = Math.floor((startOfToday - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+    if (diffDays <= 0) return "Today";
+    if (diffDays === 1) return "Yesterday";
+    if (diffDays <= 7) return "Previous 7 days";
+    return "Older";
+  }
+
+  function renderChatList() {
+    const q = (chsSearch && chsSearch.value ? chsSearch.value : "").trim().toLowerCase();
+    const filtered = q ? allSavedChats.filter((c) => (c.title || "").toLowerCase().includes(q)) : allSavedChats;
+    if (!filtered.length) {
+      historyList.innerHTML = `<div class="chat-history-empty">${ICONS.msgSquare}<span>${q ? "No matching chats" : "No chats yet"}</span></div>`;
+      return;
+    }
+    const groups = { Pinned: [], Today: [], Yesterday: [], "Previous 7 days": [], Older: [] };
+    for (const c of filtered) {
+      if (c.pinned) groups.Pinned.push(c);
+      else groups[dateGroup(c.updated_at)].push(c);
+    }
+    const renderItem = (c) => {
+      const active = c.id === state.chatSessionId ? "is-active" : "";
+      const starBadge = c.pinned ? `<span class="chs-star-badge" aria-hidden="true">${ICONS.starFilled}</span>` : "";
+      return `<div class="chat-history-item ${active}" data-chat-id="${esc(c.id)}">
+        <div class="chat-history-title">${esc(c.title)}</div>
+        ${starBadge}
+        <div class="chs-item-actions">
+          <button type="button" class="chs-act-btn" data-pin-chat="${esc(c.id)}" data-pinned="${c.pinned ? 1 : 0}" title="${c.pinned ? "Unpin" : "Pin"}" aria-label="${c.pinned ? "Unpin" : "Pin"}">${c.pinned ? ICONS.starFilled : ICONS.star}</button>
+          <button type="button" class="chs-act-btn" data-rename-chat="${esc(c.id)}" title="Rename" aria-label="Rename">${ICONS.pencil}</button>
+          <button type="button" class="chs-act-btn is-del" data-del-chat="${esc(c.id)}" title="Delete" aria-label="Delete">${ICONS.trash2}</button>
+        </div>
+      </div>`;
+    };
+    let html = "";
+    for (const [label, items] of Object.entries(groups)) {
+      if (!items.length) continue;
+      html += `<div class="chs-section-label">${label}</div>` + items.map(renderItem).join("");
+    }
+    historyList.innerHTML = html;
+    historyList.querySelectorAll(".chat-history-title").forEach((el) => {
+      if (el.scrollWidth > el.clientWidth) el.title = el.textContent;
+    });
+  }
+
+  async function loadChatList() {
+    try {
+      const res = await fetch("/api/chats").then((r) => r.json());
+      allSavedChats = res.chats || [];
+      renderChatList();
+    } catch (_) {
+      historyList.innerHTML = '<div class="chat-history-empty">Could not load history.</div>';
+    }
+  }
+
+  if (chsSearch) chsSearch.addEventListener("input", renderChatList);
+  const chsNewBtn = document.getElementById("chs-new-chat");
+  if (chsNewBtn) chsNewBtn.addEventListener("click", () => document.getElementById("btn-new-chat").click());
+
+  historyList.addEventListener("click", async (e) => {
+    const pinBtn = e.target.closest("[data-pin-chat]");
+    if (pinBtn) {
+      e.stopPropagation();
+      const id = pinBtn.getAttribute("data-pin-chat");
+      const nextPinned = pinBtn.getAttribute("data-pinned") !== "1";
+      await fetch(`/api/chats/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pinned: nextPinned }),
+      });
+      loadChatList();
+      return;
+    }
+    const renBtn = e.target.closest("[data-rename-chat]");
+    if (renBtn) {
+      e.stopPropagation();
+      const id = renBtn.getAttribute("data-rename-chat");
+      const row = renBtn.closest(".chat-history-item");
+      const titleEl = row.querySelector(".chat-history-title");
+      const cur = (allSavedChats.find((x) => x.id === id) || {}).title || "";
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "chs-inline-input";
+      inp.value = cur;
+      titleEl.replaceWith(inp);
+      inp.focus();
+      inp.select();
+      const cancel = () => renderChatList();
+      const commit = async () => {
+        const next = inp.value.trim();
+        if (next && next !== cur) {
+          await fetch(`/api/chats/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: next }),
+          });
+          loadChatList();
+        } else {
+          renderChatList();
+        }
+      };
+      inp.addEventListener("click", (ev) => ev.stopPropagation());
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") { ev.preventDefault(); commit(); }
+        else if (ev.key === "Escape") { ev.preventDefault(); cancel(); }
+      });
+      inp.addEventListener("blur", commit);
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-chat]");
+    if (delBtn) {
+      e.stopPropagation();
+      const id = delBtn.getAttribute("data-del-chat");
+      const row = delBtn.closest(".chat-history-item");
+      row.innerHTML = `<div class="chs-del-confirm"><span>Delete?</span><span style="display:flex;gap:2px;"><button type="button" class="chs-act-btn is-del" data-confirm-del="${esc(id)}" title="Confirm">${ICONS.check}</button><button type="button" class="chs-act-btn" data-cancel-del="1" title="Cancel">${ICONS.xSm}</button></span></div>`;
+      return;
+    }
+    const confDel = e.target.closest("[data-confirm-del]");
+    if (confDel) {
+      e.stopPropagation();
+      const id = confDel.getAttribute("data-confirm-del");
+      await fetch(`/api/chats/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (state.chatSessionId === id) state.chatSessionId = null;
+      loadChatList();
+      return;
+    }
+    if (e.target.closest("[data-cancel-del]")) {
+      e.stopPropagation();
+      renderChatList();
+      return;
+    }
+    const item = e.target.closest("[data-chat-id]");
+    if (!item) return;
+    const id = item.getAttribute("data-chat-id");
+    try {
+      const res = await fetch(`/api/chats/${encodeURIComponent(id)}`).then((r) => r.json());
+      if (!res.ok) return;
+      if (state.chatAbort) state.chatAbort.abort();
+      msgs.querySelectorAll(".chat-user-row, .chat-answer-wrap").forEach((el) => el.remove());
+      state.chatSessionId = id;
+      state.chatHistory = [];
+      if (emptyState) emptyState.classList.add("is-hidden");
+      if (res.session && res.session.mode) {
+        state.chatMode = res.session.mode;
+        renderModeMenu();
+      }
+      for (const m of res.messages || []) {
+        state.chatHistory.push({
+          role: m.role,
+          content: m.content,
+          mode: m.mode || "",
+          citations: m.citations || [],
+          isError: !!m.isError,
+        });
+        if (m.role === "user") {
+          const row = document.createElement("div");
+          row.className = "chat-user-row";
+          row.innerHTML = `<div class="chat-user-bubble">${esc(m.content)}</div>`;
+          msgs.appendChild(row);
+        } else {
+          const wrap = document.createElement("div");
+          wrap.className = "chat-answer-wrap";
+          const prose = document.createElement("div");
+          prose.className = "chat-answer-prose";
+          prose.innerHTML = typeof renderMarkdown === "function" ? renderMarkdown(m.content) : esc(m.content);
+          wrap.appendChild(prose);
+          msgs.appendChild(wrap);
+        }
+      }
+      renderChatList();
+      msgs.scrollTop = msgs.scrollHeight;
+    } catch (_) {}
+  });
+
+  // Startup Onboarding Modal
+  const obModal = document.getElementById("onboarding-modal");
+  const obInput = document.getElementById("onboard-api-key");
+  const obErr = document.getElementById("onboard-error");
+  const obSave = document.getElementById("btn-onboard-save");
+  const obSkip = document.getElementById("btn-onboard-skip");
+  const obGetKey = document.getElementById("btn-get-gemini-key");
+  if (obGetKey) {
+    obGetKey.addEventListener("click", (e) => {
+      e.preventDefault();
+      fetch("/api/open-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://aistudio.google.com/apikey" }),
+      }).catch(() => window.open("https://aistudio.google.com/apikey", "_blank", "noopener"));
+    });
+  }
+  if (obSkip) {
+    obSkip.addEventListener("click", () => {
+      sessionStorage.setItem("shilp_onboarding_dismissed", "1");
+      obModal.classList.add("is-hidden");
+    });
+  }
+  if (obSave) {
+    obSave.addEventListener("click", async () => {
+      const key = (obInput.value || "").trim();
+      if (!key) {
+        obErr.textContent = "Please paste your Gemini API key first, or click Skip for now.";
+        obErr.classList.remove("is-hidden");
+        return;
+      }
+      obErr.classList.add("is-hidden");
+      obSave.disabled = true;
+      obSave.textContent = "Saving…";
+      try {
+        await fetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: "gemini", model: "gemini-3.8-flash", api_key: key }),
+        });
+        obModal.classList.add("is-hidden");
+        setChatOpen(true);
+        chatInp.focus();
+      } catch (_) {
+        obErr.textContent = "Could not save key. Please try again.";
+        obErr.classList.remove("is-hidden");
+      } finally {
+        obSave.disabled = false;
+        obSave.textContent = "Save & Start";
+      }
+    });
+  }
+
   const MODES = [
-    { id: "quick", name: "Quick", desc: "Short answer" },
-    { id: "think", name: "Think", desc: "Checks conditions carefully" },
-    { id: "converse", name: "Converse", desc: "Friendlier tone" },
+    { id: "quick", name: "Quick", desc: "Quick answer" },
+    { id: "think", name: "Think", desc: "Deep thinking" },
+    { id: "converse", name: "Converse", desc: "Long conversation" },
   ];
   const renderModeMenu = () => {
     modePillLabel.textContent = (MODES.find((m) => m.id === state.chatMode) || MODES[0]).name;

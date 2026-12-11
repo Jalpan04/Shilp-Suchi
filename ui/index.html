@@ -10,7 +10,7 @@
   <body>
     <header class="header-shell">
       <div class="topbar">
-        <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="Toggle lookup panel" aria-label="Toggle lookup panel"></button>
+        <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="Toggle Quick lookup (Ctrl+B)" aria-label="Toggle Quick lookup"></button>
         <div class="brand">
           <div class="brand-mark"><img src="/static/logo-suchi.png" alt="Shilp Suchi" /></div>
           <div>
@@ -32,7 +32,7 @@
         </div>
 
         <div class="top-actions">
-          <button type="button" class="icon-btn" id="btn-key-modal" title="API Key settings" aria-label="API Key settings"></button>
+          <button type="button" class="icon-btn" id="btn-key-modal" title="API key settings" aria-label="API key settings"></button>
           <button type="button" class="btn btn-primary" id="btn-toggle-chat">Ask Shilp Sawal</button>
         </div>
       </div>
@@ -58,19 +58,21 @@
       </div>
     </header>
 
-    <main class="workspace" id="workspace">
-      <section class="pane-list" id="results-pane">
-        <div class="welcome-box" id="welcome-box">
-          <div class="welcome-title">Quick lookup</div>
-          <div class="quick-chips" id="quick-chips"></div>
-          <div class="welcome-title" style="margin-top:20px;">Browse parts</div>
-          <div class="toc-list" id="toc-list"></div>
+    <main class="app-body" id="workspace">
+      <div class="quick-scrim is-hidden" id="quick-scrim"></div>
+      <section class="pane-quick pane-list" id="results-pane">
+        <div class="inner">
+          <div class="welcome-box" id="welcome-box">
+            <div class="welcome-title">Quick lookup</div>
+            <div class="quick-chips" id="quick-chips"></div>
+            <div class="welcome-title" style="margin-top:20px;">Browse parts</div>
+            <div class="toc-list" id="toc-list"></div>
+          </div>
+          <div class="results-list" id="results-list"></div>
         </div>
-        <div class="results-list" id="results-list"></div>
       </section>
-      <div class="resizer" id="resizer-left" title="Drag to resize"></div>
 
-      <section class="pane-detail" id="detail-pane">
+      <section class="pane-ref pane-detail" id="detail-pane">
         <div class="empty-detail" id="detail-empty">
           <div class="empty-detail-icon" id="empty-detail-icon"></div>
           <h2 class="empty-detail-title">NBC 2026 Reference</h2>
@@ -83,21 +85,38 @@
           </div>
         </div>
       </section>
-      <div class="resizer is-hidden" id="resizer-chat" title="Drag to resize"></div>
 
-      <aside class="chat-drawer is-hidden" id="chat-drawer">
-        <div class="chat-head" id="chat-head">
-          <div class="chat-head-left" title="NBC 2026 answers while you design">
-            <div class="chat-logo"><img src="/static/logo-sawal.png" alt="Shilp Sawal" /></div>
-            <span class="chat-title">Shilp Sawal</span>
+      <aside class="pane-history" id="chat-history-sidebar">
+        <div class="inner">
+          <div class="chs-head">
+            <span class="chs-head-title">Chats</span>
+            <button type="button" class="icon-btn chs-close-btn" id="btn-close-history" title="Close history" aria-label="Close history"></button>
           </div>
-          <div class="chat-head-actions">
-            <button type="button" class="icon-btn" id="btn-new-chat" title="New chat" aria-label="New chat"></button>
-            <button type="button" class="icon-btn" id="btn-expand-chat" title="Expand panel" aria-label="Expand panel"></button>
-            <button type="button" class="icon-btn" id="btn-chat-key" title="API Key settings" aria-label="API Key settings"></button>
-            <button type="button" class="icon-btn" id="btn-close-chat" title="Close" aria-label="Close"></button>
+          <div class="chs-top">
+            <button type="button" class="chs-new-btn" id="chs-new-chat"></button>
+            <div class="chs-search-wrap">
+              <span class="chs-search-icon" id="chs-search-icon"></span>
+              <input type="search" id="chs-search" class="chs-search" placeholder="Search chats" autocomplete="off" />
+            </div>
           </div>
+          <div class="chs-scroll" id="chat-history-list"></div>
         </div>
+      </aside>
+
+      <aside class="pane-chat chat-drawer" id="chat-drawer">
+        <div class="inner">
+          <div class="chat-head" id="chat-head">
+            <div class="chat-head-left" title="NBC 2026 answers while you design">
+              <div class="chat-logo"><img src="/static/logo-sawal.png" alt="Shilp Sawal" /></div>
+              <span class="chat-title">Shilp Sawal</span>
+            </div>
+            <div class="chat-head-actions">
+              <button type="button" class="icon-btn" id="btn-chat-history" title="Chat history (Ctrl+Shift+H)" aria-label="Chat history"></button>
+              <button type="button" class="icon-btn" id="btn-new-chat" title="New chat (Ctrl+Shift+O)" aria-label="New chat"></button>
+              <button type="button" class="icon-btn" id="btn-expand-chat" title="Expand panel" aria-label="Expand panel"></button>
+              <button type="button" class="icon-btn" id="btn-close-chat" title="Close" aria-label="Close"></button>
+            </div>
+          </div>
         <div class="chat-messages" id="chat-messages">
           <div class="chat-empty" id="chat-empty">
             <div class="chat-empty-logo"><img src="/static/logo-sawal.png" alt="Shilp Sawal" /></div>
@@ -119,8 +138,9 @@
             <div class="chat-composer-bar">
               <div class="mode-menu-wrap">
                 <button type="button" id="btn-mode-pill" class="mode-pill" aria-haspopup="listbox" aria-expanded="false">
+                  <span id="mode-pill-icon" class="mode-pill-icon"></span>
                   <span id="mode-pill-label">Quick</span>
-                  <span class="mode-chev">▾</span>
+                  <span id="mode-pill-chev" class="mode-chev"></span>
                 </button>
                 <div id="mode-popover" class="mode-popover is-hidden" role="listbox"></div>
               </div>
@@ -128,6 +148,7 @@
             </div>
           </form>
           <div class="chat-disclaimer">Shilp Sawal can make mistakes. Verify against the code before submission.</div>
+        </div>
         </div>
       </aside>
     </main>
@@ -168,6 +189,40 @@
         </label>
         <div class="modal-actions">
           <button type="button" class="btn btn-primary" id="btn-save-key">Save Key</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop is-hidden" id="onboarding-modal">
+      <div class="modal-card onboarding-card">
+        <div class="onboarding-head">
+          <img src="/static/logo-sawal.png" alt="Shilp Sawal" class="onboarding-logo" />
+          <div>
+            <strong class="onboarding-title">Welcome to Shilp Suchi</strong>
+            <div class="onboarding-sub">Set up Shilp Sawal (NBC 2026 AI Assistant) with a free Google Gemini key.</div>
+          </div>
+        </div>
+        <div class="onboarding-steps">
+          <div class="onboarding-step">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <div class="step-title">Create a free Gemini API key</div>
+              <div class="step-desc">Opens Google AI Studio in your browser. Sign in with Google and click <b>Create API key</b>.</div>
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn btn-subtle onboarding-link-btn" id="btn-get-gemini-key">Get Free Gemini API Key ↗</a>
+            </div>
+          </div>
+          <div class="onboarding-step">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <div class="step-title">Paste your API key below</div>
+              <input type="password" id="onboard-api-key" class="input" placeholder="Paste your Gemini API key (AIza…)" />
+              <div id="onboard-error" class="onboard-error is-hidden"></div>
+            </div>
+          </div>
+        </div>
+        <div class="onboarding-actions">
+          <button type="button" class="btn btn-subtle" id="btn-onboard-skip">Skip for now (Browse offline)</button>
+          <button type="button" class="btn btn-primary" id="btn-onboard-save">Save &amp; Start</button>
         </div>
       </div>
     </div>

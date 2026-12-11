@@ -157,6 +157,134 @@ def api_chat_stream(payload: dict[str, Any] = Body(...)):
     return StreamingResponse(_gen(), media_type="text/event-stream")
 
 
+@app.get("/api/chats")
+def api_list_chats():
+    with user_db() as conn:
+        rows = conn.execute(
+            """
+            SELECT s.id, s.title, s.mode, s.pinned, s.created_at, s.updated_at,
+                   COUNT(m.id) AS message_count
+            FROM chat_sessions s
+            LEFT JOIN chat_messages m ON m.session_id = s.id
+            GROUP BY s.id
+            ORDER BY s.pinned DESC, s.updated_at DESC
+            LIMIT 100
+            """
+        ).fetchall()
+    return {"ok": True, "chats": [dict(r) for r in rows]}
+
+
+@app.get("/api/chats/{session_id}")
+def api_get_chat(session_id: str):
+    with user_db() as conn:
+        sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
+        if not sess:
+            raise HTTPException(status_code=404, detail="Chat session not found.")
+        msgs = conn.execute(
+            "SELECT role, content, mode, citations_json, is_error, created_at FROM chat_messages WHERE session_id = ? ORDER BY id ASC",
+            (session_id,),
+        ).fetchall()
+    out_msgs = []
+    for m in msgs:
+        try:
+            cites = json.loads(m["citations_json"] or "[]")
+        except Exception:
+            cites = []
+        out_msgs.append({
+            "role": m["role"],
+            "content": m["content"],
+            "mode": m["mode"] or "",
+            "citations": cites if isinstance(cites, list) else [],
+            "isError": bool(m["is_error"]),
+            "created_at": m["created_at"],
+        })
+    return {"ok": True, "session": dict(sess), "messages": out_msgs}
+
+
+@app.post("/api/chats")
+def api_save_chat(payload: dict[str, Any] = Body(...)):
+    import uuid
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).isoformat()
+    sid = str(payload.get("id") or "").strip() or uuid.uuid4().hex[:16]
+    mode = str(payload.get("mode") or "quick").strip().lower()
+    if mode not in ("quick", "think", "converse"):
+        mode = "quick"
+    messages = payload.get("messages")
+    if not isinstance(messages, list):
+        messages = []
+
+    title = str(payload.get("title") or "").strip()
+    if not title:
+        for m in messages:
+            if isinstance(m, dict) and m.get("role") == "user" and str(m.get("content") or "").strip():
+                raw = " ".join(str(m["content"]).split())
+                title = (raw[:56] + "…") if len(raw) > 56 else raw
+                break
+    if not title:
+        title = "New conversation"
+
+    with user_db() as conn:
+        existing = conn.execute("SELECT created_at FROM chat_sessions WHERE id = ?", (sid,)).fetchone()
+        created_at = existing["created_at"] if existing else now
+        conn.execute(
+            """
+            INSERT INTO chat_sessions (id, title, mode, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET title=excluded.title, mode=excluded.mode, updated_at=excluded.updated_at
+            """,
+            (sid, title, mode, created_at, now),
+        )
+        conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (sid,))
+        for m in messages:
+            if not isinstance(m, dict):
+                continue
+            role = str(m.get("role") or "user")
+            content = str(m.get("content") or "")
+            m_mode = str(m.get("mode") or "")
+            cites = json.dumps(m.get("citations") or [], ensure_ascii=False)
+            is_err = 1 if m.get("isError") else 0
+            conn.execute(
+                """
+                INSERT INTO chat_messages (session_id, role, content, mode, citations_json, is_error, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (sid, role, content, m_mode, cites, is_err, now),
+            )
+    return {"ok": True, "id": sid, "title": title, "updated_at": now}
+
+
+@app.patch("/api/chats/{session_id}")
+def api_update_chat(session_id: str, payload: dict[str, Any] = Body(...)):
+    with user_db() as conn:
+        if "title" in payload:
+            title = str(payload["title"] or "").strip() or "New conversation"
+            conn.execute("UPDATE chat_sessions SET title = ? WHERE id = ?", (title, session_id))
+        if "pinned" in payload:
+            pinned = 1 if payload["pinned"] else 0
+            conn.execute("UPDATE chat_sessions SET pinned = ? WHERE id = ?", (pinned, session_id))
+    return {"ok": True}
+
+
+@app.delete("/api/chats/{session_id}")
+def api_delete_chat(session_id: str):
+    with user_db() as conn:
+        conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
+    return {"ok": True}
+
+
+@app.post("/api/open-url")
+def api_open_url(payload: dict[str, Any] = Body(...)):
+    import webbrowser
+    url = str(payload.get("url") or "").strip()
+    if not url.startswith("https://"):
+        raise HTTPException(status_code=400, detail="Only https URLs are allowed.")
+    webbrowser.open(url, new=2)
+    return {"ok": True}
+
+
 ui_dir = get_ui_dir()
 if (ui_dir / "static").is_dir():
     app.mount("/static", StaticFiles(directory=str(ui_dir / "static")), name="static")
