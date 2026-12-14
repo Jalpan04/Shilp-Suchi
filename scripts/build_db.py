@@ -19,7 +19,10 @@ import sys
 import time
 from typing import Any
 
-import fitz
+try:
+    import fitz  # type: ignore
+except ImportError:
+    fitz = None  # type: ignore
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -34,6 +37,36 @@ _LIGATURES = str.maketrans({"\ufb01": "fi", "\ufb02": "fl", "\ufb00": "ff", "\uf
 _WATERMARK_RE = re.compile(r"(?:Free Standard provided by BIS|BSB Edge|Spam Spam|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", re.I)
 _TABLE_NO_RE = re.compile(r"\b(Table\s+\d+[A-Z]?(?:\.\d+)?)\b", re.I)
 _FIG_NO_RE = re.compile(r"\b((?:Fig\.?|Figure)\s+\d+[A-Z]?(?:\.\d+)?)\b", re.I)
+_DEF_TERM_RE = re.compile(r"^\s*([A-Z][A-Za-z0-9,/()'\-\s]{1,75}?)\s*(?:—|–|--)\s+\S")
+
+
+def enrich_clause_headings(conn: sqlite3.Connection) -> int:
+    """Backfill empty clause headings for NBC 'Term — ...' definitions and parent section headings."""
+    rows = conn.execute("SELECT id, clause_no, heading, part_name, text FROM clauses ORDER BY id").fetchall()
+    parent_headings: dict[tuple[str, str], str] = {}
+    for r in rows:
+        h = (r[2] or "").strip()
+        if h:
+            parent_headings[(r[3] or "", r[1] or "")] = h
+
+    updates: list[tuple[str, int]] = []
+    for cid, cno, heading, part, text in rows:
+        if (heading or "").strip():
+            continue
+        first_line = ((text or "").strip().splitlines() or [""])[0].strip()
+        m_def = _DEF_TERM_RE.match(first_line)
+        parent_no = cno.rsplit(".", 1)[0] if "." in (cno or "") else ""
+        parent_h = parent_headings.get((part or "", parent_no), "")
+        is_terminology_parent = any(k in parent_h.lower() for k in ("terminology", "definition", "glossary"))
+        if m_def and (is_terminology_parent or cno.startswith("2.") or len(m_def.group(1).split()) <= 6):
+            term = re.sub(r"\s+", " ", m_def.group(1)).strip()
+            updates.append((term, cid))
+        elif parent_h:
+            updates.append((parent_h, cid))
+
+    if updates:
+        conn.executemany("UPDATE clauses SET heading = ? WHERE id = ?", updates)
+    return len(updates)
 
 
 def _clean_cell(val: Any) -> str:
@@ -349,6 +382,7 @@ def build_ruleze_db(src_db: Path = SRC_DB, src_pdf: Path = SRC_PDF, out_db: Path
         "INSERT INTO clauses (clause_no, heading, part_name, page_number, text, has_table, has_figure, bbox_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         clause_tuples,
     )
+    enrich_clause_headings(dst)
 
     # 2. Group ONLY pages with table/figure regions for PDF cell + cropped diagram extraction
     reg_rows = src.execute(

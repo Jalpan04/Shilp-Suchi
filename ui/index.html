@@ -11,12 +11,9 @@
     <header class="header-shell">
       <div class="topbar">
         <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="Toggle Quick lookup (Ctrl+B)" aria-label="Toggle Quick lookup"></button>
-        <div class="brand">
+        <div class="brand" id="brand-header" title="NBC 2026">
           <div class="brand-mark"><img src="/static/logo-suchi.png" alt="Shilp Suchi" /></div>
-          <div>
-            <div class="brand-name">Shilp Suchi</div>
-            <div class="brand-sub" id="book-stats">NBC 2026 · Loading…</div>
-          </div>
+          <div class="brand-name">Shilp Suchi</div>
         </div>
 
         <div class="search-wrap">
@@ -29,11 +26,6 @@
             autofocus
           />
           <span class="kbd-hint">Ctrl+K</span>
-        </div>
-
-        <div class="top-actions">
-          <button type="button" class="icon-btn" id="btn-key-modal" title="API key settings" aria-label="API key settings"></button>
-          <button type="button" class="btn btn-primary" id="btn-toggle-chat">Ask Shilp Sawal</button>
         </div>
       </div>
 
@@ -55,6 +47,11 @@
           </select>
         </div>
         <span id="query-meta" class="query-meta"></span>
+      </div>
+
+      <div class="top-actions">
+        <button type="button" class="icon-btn" id="btn-key-modal" title="API key settings" aria-label="API key settings"></button>
+        <button type="button" class="btn btn-chat-toggle" id="btn-toggle-chat">Ask Shilp Sawal</button>
       </div>
     </header>
 
@@ -172,12 +169,11 @@
         </label>
         <label class="field">
           <span>Model (leave blank for fast default)</span>
-          <input type="text" id="ai-model" class="input" list="ai-model-options" placeholder="e.g. gemini-3.8-flash" />
+          <input type="text" id="ai-model" class="input" list="ai-model-options" placeholder="e.g. gemini-2.5-flash" />
           <datalist id="ai-model-options">
-            <option value="gemini-3.8-flash"></option>
-            <option value="gemini-4-hydrogen"></option>
-            <option value="gemini-3.5-flash-lite"></option>
-            <option value="openai/gpt-oss-120b"></option>
+            <option value="gemini-2.5-flash"></option>
+            <option value="gemini-2.5-flash-lite"></option>
+            <option value="llama-3.3-70b-versatile"></option>
             <option value="gpt-4o-mini"></option>
             <option value="claude-3-5-haiku-latest"></option>
             <option value="qwen2.5:7b"></option>
@@ -217,6 +213,7 @@
               <div class="step-title">Paste your API key below</div>
               <input type="password" id="onboard-api-key" class="input" placeholder="Paste your Gemini API key (AIza…)" />
               <div id="onboard-error" class="onboard-error is-hidden"></div>
+              <button type="button" class="onboard-alt-link" id="btn-onboard-other">Use local Ollama (100% offline) or another provider →</button>
             </div>
           </div>
         </div>

@@ -24,6 +24,7 @@ def main() -> None:
         "--name",
         "ShilpSuchi",
         *(["--icon", str(icon_path)] if icon_path.exists() else []),
+        *(["--hidden-import", "webview"] if sys.platform == "darwin" else []),
         "--add-data",
         f"ui{sep}ui",
         "--add-data",

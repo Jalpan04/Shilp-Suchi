@@ -8,12 +8,15 @@ import sqlite3
 import time
 from typing import Any
 
-_CLAUSE_EXACT_RE = re.compile(r"^\s*(\d+(?:\.\d+){1,6}|[A-Z]-\d+(?:\.\d+){0,4})\s*$", re.I)
+_CLAUSE_EXACT_RE = re.compile(r"^\s*(?:cl\.?|clause)?\s*(\d+(?:\.\d+){1,6}|[A-Z]-\d+(?:\.\d+){0,4})\s*$", re.I)
+_TABLE_EXACT_RE = re.compile(r"^\s*(table\s+\d+[A-Z]?(?:\.\d+)?)\s*$", re.I)
 _PAGE_JUMP_RE = re.compile(r"^\s*(?:p\.?|page)\s*(\d{1,4})\s*$", re.I)
+_NOISE_CLAUSE_RE = re.compile(r"^0\.\d+$")
 _STOPWORDS = {
     "what", "is", "are", "the", "for", "of", "in", "to", "a", "an", "and", "or",
     "how", "much", "many", "minimum", "maximum", "min", "max", "required", "per",
     "nbc", "2026", "sp7", "sp", "show", "me", "find", "clause", "rule", "with", "on",
+    "define", "meaning", "tell", "about", "does", "say",
 }
 
 
@@ -23,10 +26,10 @@ def build_fts_query(raw: str, relax: bool = False) -> str:
     tokens = [t for t in cleaned.split() if t]
     if not tokens:
         return ""
+    sig = [t for t in tokens if t.lower() not in _STOPWORDS and (len(t) > 1 or t.isdigit())] or tokens
     if relax:
-        sig = [t for t in tokens if t.lower() not in _STOPWORDS and len(t) > 1] or tokens
-        return " OR ".join(f'"{t}"*' for t in sig[:8])
-    return " AND ".join(f'"{t}"*' if len(t) >= 3 and not re.match(r"^\d+(\.\d+)?$", t) else f'"{t}"' for t in tokens[:10])
+        return " OR ".join(f'"{t}"*' if len(t) >= 3 and not re.match(r"^\d+(\.\d+)?$", t) else f'"{t}"' for t in sig[:8])
+    return " AND ".join(f'"{t}"*' if len(t) >= 3 and not re.match(r"^\d+(\.\d+)?$", t) else f'"{t}"' for t in sig[:10])
 
 
 def _highlight_text(text: str, terms: list[str], max_len: int = 220) -> str:
@@ -71,27 +74,36 @@ def search_book(
     m_pg = _PAGE_JUMP_RE.match(q_raw)
     if m_pg:
         pno = int(m_pg.group(1))
-        for r in conn.execute("SELECT id, table_no, caption, part_name, page_number, row_count, col_count FROM book_tables WHERE page_number = ?", (pno,)):
-            results.append({
-                "kind": "table", "id": r["id"], "code": r["table_no"], "title": r["caption"],
-                "part_name": r["part_name"], "page_number": r["page_number"],
-                "snippet": f"{r['row_count']} rows x {r['col_count']} cols", "score": 1000.0,
-            })
-        fig_rows = _dedup_figures(
-            conn.execute("SELECT id, fig_no, caption, part_name, page_number, bbox_json, length(image_blob) AS blob_len FROM figures WHERE page_number = ?", (pno,)).fetchall()
-        )
-        for r in fig_rows:
-            results.append({
-                "kind": "figure", "id": r["id"], "code": r["fig_no"], "title": r["caption"],
-                "part_name": r["part_name"], "page_number": r["page_number"],
-                "snippet": "Diagram / Figure image", "score": 950.0,
-            })
-        for r in conn.execute("SELECT id, clause_no, heading, part_name, page_number, text FROM clauses WHERE page_number = ?", (pno,)):
-            results.append({
-                "kind": "clause", "id": r["id"], "code": r["clause_no"], "title": r["heading"] or f"Clause {r['clause_no']}",
-                "part_name": r["part_name"], "page_number": r["page_number"],
-                "snippet": _highlight_text(r["text"], []), "score": 900.0,
-            })
+        if kind in ("all", "table"):
+            for r in conn.execute("SELECT id, table_no, caption, part_name, page_number, row_count, col_count FROM book_tables WHERE page_number = ?", (pno,)):
+                if part_filter and part_filter not in (r["part_name"] or "").lower():
+                    continue
+                results.append({
+                    "kind": "table", "id": r["id"], "code": r["table_no"], "title": r["caption"],
+                    "part_name": r["part_name"], "page_number": r["page_number"],
+                    "snippet": f"{r['row_count']} rows x {r['col_count']} cols", "score": 1000.0,
+                })
+        if kind in ("all", "figure"):
+            fig_rows = _dedup_figures(
+                conn.execute("SELECT id, fig_no, caption, part_name, page_number, bbox_json, length(image_blob) AS blob_len FROM figures WHERE page_number = ?", (pno,)).fetchall()
+            )
+            for r in fig_rows:
+                if part_filter and part_filter not in (r["part_name"] or "").lower():
+                    continue
+                results.append({
+                    "kind": "figure", "id": r["id"], "code": r["fig_no"], "title": r["caption"],
+                    "part_name": r["part_name"], "page_number": r["page_number"],
+                    "snippet": "Diagram / Figure image", "score": 950.0,
+                })
+        if kind in ("all", "clause"):
+            for r in conn.execute("SELECT id, clause_no, heading, part_name, page_number, text FROM clauses WHERE page_number = ?", (pno,)):
+                if part_filter and part_filter not in (r["part_name"] or "").lower():
+                    continue
+                results.append({
+                    "kind": "clause", "id": r["id"], "code": r["clause_no"], "title": r["heading"] or f"Clause {r['clause_no']}",
+                    "part_name": r["part_name"], "page_number": r["page_number"],
+                    "snippet": _highlight_text(r["text"], []), "score": 900.0,
+                })
         return {"results": results[:limit], "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2), "total": len(results), "terms": []}
 
     # 2. Exact Clause number match first
@@ -118,17 +130,51 @@ def search_book(
                 "score": 500.0 if r["clause_no"] == cno else 350.0,
             })
 
+    # 2b. Exact Table number match ("Table 5", "Table 7B")
+    m_tb = _TABLE_EXACT_RE.match(q_raw)
+    if m_tb and kind in ("all", "table"):
+        tno = re.sub(r"\s+", " ", m_tb.group(1)).strip().lower()
+        t_exact = conn.execute(
+            "SELECT id, table_no, caption, part_name, page_number, row_count, col_count, search_text FROM book_tables WHERE lower(table_no) = ? ORDER BY page_number",
+            (tno,),
+        ).fetchall()
+        seen_exact_tbl: set[tuple[int, str]] = set()
+        for r in t_exact:
+            if part_filter and part_filter not in (r["part_name"] or "").lower():
+                continue
+            dedup_key = (int(r["page_number"]), (r["caption"] or "").strip().lower())
+            if dedup_key in seen_exact_tbl:
+                continue
+            seen_exact_tbl.add(dedup_key)
+            part_bonus = 15.0 if ("fire" in (r["part_name"] or "").lower() or "development" in (r["part_name"] or "").lower()) else 0.0
+            results.append({
+                "kind": "table",
+                "id": r["id"],
+                "code": r["table_no"],
+                "title": r["caption"],
+                "part_name": r["part_name"],
+                "page_number": r["page_number"],
+                "row_count": r["row_count"],
+                "col_count": r["col_count"],
+                "snippet": _highlight_text(r["search_text"], [tno], 220),
+                "score": 480.0 + part_bonus,
+            })
+
     fts_strict = build_fts_query(q_raw, relax=False)
     fts_relax = build_fts_query(q_raw, relax=True)
 
+    is_def_intent = bool(re.search(r"\b(what\s+is|what\s+are|define|definition|meaning)\b", q_raw, re.I))
+    low_terms = [t.lower() for t in terms if len(t) >= 2]
+
     # 3. Tables FTS5 search (exact numbers + table headers/cells!)
     if kind in ("all", "table") and fts_strict:
-        for fq, bonus in ((fts_strict, 120.0), (fts_relax, 10.0)):
+        for fq, bonus in ((fts_strict, 110.0), (fts_relax, 8.0)):
             if not fq:
                 continue
             sql = """
                 SELECT t.id, t.table_no, t.caption, t.part_name, t.page_number,
-                       t.row_count, t.col_count, t.search_text, bm25(book_tables_fts) AS rank
+                       t.row_count, t.col_count, t.search_text,
+                       bm25(book_tables_fts, 8.0, 10.0, 1.0, 1.0) AS rank
                 FROM book_tables_fts
                 JOIN book_tables t ON t.id = book_tables_fts.rowid
                 WHERE book_tables_fts MATCH ?
@@ -145,6 +191,11 @@ def search_book(
                 if part_filter and part_filter not in (r["part_name"] or "").lower():
                     continue
                 seen_ids.add(r["id"])
+                t_no_low = (r["table_no"] or "").strip().lower()
+                cap_low = (r["caption"] or "").lower()
+                title_boost = 35.0 if t_no_low == q_raw.lower() else (12.0 if low_terms and all(t in cap_low for t in low_terms) else 0.0)
+                if t_no_low == q_raw.lower() and "fire" in (r["part_name"] or "").lower():
+                    title_boost += 8.0
                 results.append({
                     "kind": "table",
                     "id": r["id"],
@@ -155,7 +206,7 @@ def search_book(
                     "row_count": r["row_count"],
                     "col_count": r["col_count"],
                     "snippet": _highlight_text(r["search_text"], terms, 220),
-                    "score": bonus - float(r["rank"] or 0.0),
+                    "score": bonus + title_boost - float(r["rank"] or 0.0),
                 })
             if len([x for x in results if x["kind"] == "table"]) >= 10:
                 break
@@ -163,12 +214,13 @@ def search_book(
     # 4. Clauses FTS5 search
     if kind in ("all", "clause") and fts_strict:
         seen_cids = {x["id"] for x in results if x["kind"] == "clause"}
-        for fq, bonus in ((fts_strict, 100.0), (fts_relax, 5.0)):
+        for fq, bonus in ((fts_strict, 110.0), (fts_relax, 8.0)):
             if not fq:
                 continue
             sql = """
                 SELECT c.id, c.clause_no, c.heading, c.part_name, c.page_number, c.text,
-                       c.has_table, c.has_figure, bm25(clauses_fts) AS rank
+                       c.has_table, c.has_figure,
+                       bm25(clauses_fts, 2.0, 14.0, 1.0, 1.0) AS rank
                 FROM clauses_fts
                 JOIN clauses c ON c.id = clauses_fts.rowid
                 WHERE clauses_fts MATCH ?
@@ -181,20 +233,31 @@ def search_book(
             for r in c_rows:
                 if r["id"] in seen_cids:
                     continue
+                if _NOISE_CLAUSE_RE.match(str(r["clause_no"] or "")):
+                    continue
                 if part_filter and part_filter not in (r["part_name"] or "").lower():
                     continue
                 seen_cids.add(r["id"])
+                head = r["heading"] or ""
+                head_low = head.lower()
+                txt_low = (r["text"] or "")[:120].lower()
+                is_def_row = bool(re.match(r"^[a-z0-9,/()'\-\s]{2,60}\s*(?:—|–|--)\s+", txt_low))
+                head_boost = 0.0
+                if is_def_row and low_terms and any(t in head_low or t in txt_low.split("—")[0] for t in low_terms):
+                    head_boost += 48.0 if is_def_intent else 18.0
+                elif low_terms and all(t in head_low for t in low_terms):
+                    head_boost += 16.0
                 results.append({
                     "kind": "clause",
                     "id": r["id"],
                     "code": r["clause_no"],
-                    "title": r["heading"] or f"Clause {r['clause_no']}",
+                    "title": head or f"Clause {r['clause_no']}",
                     "part_name": r["part_name"],
                     "page_number": r["page_number"],
                     "has_table": bool(r["has_table"]),
                     "has_figure": bool(r["has_figure"]),
                     "snippet": _highlight_text(r["text"], terms, 220),
-                    "score": bonus - float(r["rank"] or 0.0),
+                    "score": bonus + head_boost - float(r["rank"] or 0.0),
                 })
             if len([x for x in results if x["kind"] == "clause"]) >= 12:
                 break

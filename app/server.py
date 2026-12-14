@@ -5,12 +5,13 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Body
+from fastapi import FastAPI, HTTPException, Query, Body, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import json
+import threading
 
-from .chatbot import answer_with_rag, load_ai_settings, stream_answer_with_rag
+from .chatbot import SUPPORTED_PROVIDERS, answer_with_rag, load_ai_settings, stream_answer_with_rag
 from .db import get_ui_dir, init_user_db, ruleze_db, user_db
 from .search import get_item_detail, search_book
 
@@ -108,6 +109,11 @@ def api_get_settings():
 
 @app.put("/api/settings")
 def api_put_settings(payload: dict[str, Any] = Body(...)):
+    if "provider" in payload:
+        prov = str(payload["provider"] or "").strip().lower()
+        if prov not in SUPPORTED_PROVIDERS:
+            raise HTTPException(status_code=400, detail=f"Unsupported provider '{prov}'.")
+        payload["provider"] = prov
     with user_db() as conn:
         for k in ("provider", "model", "api_key"):
             if k not in payload:
@@ -138,7 +144,7 @@ def api_chat(payload: dict[str, Any] = Body(...)):
 
 
 @app.post("/api/chat/stream")
-def api_chat_stream(payload: dict[str, Any] = Body(...)):
+def api_chat_stream(request: Request, payload: dict[str, Any] = Body(...)):
     question = str(payload.get("question") or "").strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
@@ -149,10 +155,20 @@ def api_chat_stream(payload: dict[str, Any] = Body(...)):
     if mode not in ("quick", "think", "converse"):
         mode = "quick"
 
+    cancelled = threading.Event()
+
     def _gen():
-        with ruleze_db() as conn:
-            for ev in stream_answer_with_rag(conn, question, history=history, mode=mode):
-                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+        try:
+            with ruleze_db() as conn:
+                for ev in stream_answer_with_rag(
+                    conn, question, history=history, mode=mode, is_cancelled=cancelled.is_set
+                ):
+                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+        except GeneratorExit:
+            cancelled.set()
+            raise
+        finally:
+            cancelled.set()
 
     return StreamingResponse(_gen(), media_type="text/event-stream")
 
@@ -226,15 +242,16 @@ def api_save_chat(payload: dict[str, Any] = Body(...)):
         title = "New conversation"
 
     with user_db() as conn:
-        existing = conn.execute("SELECT created_at FROM chat_sessions WHERE id = ?", (sid,)).fetchone()
+        existing = conn.execute("SELECT created_at, title FROM chat_sessions WHERE id = ?", (sid,)).fetchone()
         created_at = existing["created_at"] if existing else now
+        final_title = existing["title"] if (existing and not str(payload.get("title") or "").strip()) else title
         conn.execute(
             """
             INSERT INTO chat_sessions (id, title, mode, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET title=excluded.title, mode=excluded.mode, updated_at=excluded.updated_at
             """,
-            (sid, title, mode, created_at, now),
+            (sid, final_title, mode, created_at, now),
         )
         conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (sid,))
         for m in messages:
@@ -258,6 +275,9 @@ def api_save_chat(payload: dict[str, Any] = Body(...)):
 @app.patch("/api/chats/{session_id}")
 def api_update_chat(session_id: str, payload: dict[str, Any] = Body(...)):
     with user_db() as conn:
+        exists = conn.execute("SELECT 1 FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Chat session not found.")
         if "title" in payload:
             title = str(payload["title"] or "").strip() or "New conversation"
             conn.execute("UPDATE chat_sessions SET title = ? WHERE id = ?", (title, session_id))

@@ -75,20 +75,48 @@ def main() -> None:
     t = threading.Thread(target=server.run, daemon=True)
     t.start()
 
-    # Wait until local server responds
-    for _ in range(50):
+    # Wait until local server responds (verify health before opening window)
+    server_ready = False
+    for _ in range(75):
+        if not t.is_alive():
+            break
         try:
-            with urllib.request.urlopen(f"{url}/api/stats", timeout=0.5):
-                break
+            with urllib.request.urlopen(f"{url}/api/stats", timeout=0.5) as resp:
+                if resp.status == 200:
+                    server_ready = True
+                    break
         except Exception:
             time.sleep(0.08)
+
+    if not server_ready:
+        server.should_exit = True
+        raise RuntimeError(f"Shilp Suchi local server failed to start on {url}")
+
+    # On macOS (or if pywebview is installed), prefer native WebView so Chrome tabs never open
+    try:
+        import webview  # type: ignore
+
+        webview.create_window("Shilp Suchi", url, width=1320, height=860, min_size=(900, 620))
+        webview.start()
+        server.should_exit = True
+        return
+    except Exception:
+        pass
 
     browser = _find_app_browser()
     if browser:
         user_profile = _get_profile_dir()
         user_profile.mkdir(parents=True, exist_ok=True)
         proc = subprocess.Popen(
-            [browser, f"--app={url}", f"--user-data-dir={user_profile}", "--window-size=1320,860"],
+            [
+                browser,
+                f"--app={url}",
+                "--new-window",
+                "--no-first-run",
+                "--no-default-browser-check",
+                f"--user-data-dir={user_profile}",
+                "--window-size=1320,860",
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
