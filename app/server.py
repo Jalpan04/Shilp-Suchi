@@ -128,32 +128,37 @@ def api_put_settings(payload: dict[str, Any] = Body(...)):
     return api_get_settings()
 
 
-@app.post("/api/chat")
-def api_chat(payload: dict[str, Any] = Body(...)):
+def _validate_chat_payload(payload: dict[str, Any]) -> tuple[str, list[dict[str, Any]], str]:
     question = str(payload.get("question") or "").strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
-    history = payload.get("history")
-    if not isinstance(history, list):
-        history = []
+    if len(question) > 2000:
+        raise HTTPException(status_code=400, detail="Question is too long (max 2,000 characters).")
+    raw_hist = payload.get("history")
+    history: list[dict[str, Any]] = []
+    if isinstance(raw_hist, list):
+        for item in raw_hist[-24:]:
+            if isinstance(item, dict):
+                history.append({
+                    "role": str(item.get("role") or ""),
+                    "content": str(item.get("content") or "")[:4000],
+                })
     mode = str(payload.get("mode") or "quick").strip().lower()
     if mode not in ("quick", "think", "converse"):
         mode = "quick"
+    return question, history, mode
+
+
+@app.post("/api/chat")
+def api_chat(payload: dict[str, Any] = Body(...)):
+    question, history, mode = _validate_chat_payload(payload)
     with ruleze_db() as conn:
         return answer_with_rag(conn, question, history=history, mode=mode)
 
 
 @app.post("/api/chat/stream")
 def api_chat_stream(request: Request, payload: dict[str, Any] = Body(...)):
-    question = str(payload.get("question") or "").strip()
-    if not question:
-        raise HTTPException(status_code=400, detail="Question cannot be empty.")
-    history = payload.get("history")
-    if not isinstance(history, list):
-        history = []
-    mode = str(payload.get("mode") or "quick").strip().lower()
-    if mode not in ("quick", "think", "converse"):
-        mode = "quick"
+    question, history, mode = _validate_chat_payload(payload)
 
     cancelled = threading.Event()
 
